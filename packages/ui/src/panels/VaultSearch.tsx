@@ -389,7 +389,7 @@ export default function VaultSearch({ adapter, onOpen, onClose, labels, debounce
         <div className="search-replace-row" style={{ alignItems: "center" }}>
           <button
             type="button"
-            className={`search-replace-toggle ${caseSensitive ? "search-replace-toggle-on" : ""}`}
+            className={`search-option-toggle ${caseSensitive ? "search-option-toggle-on" : ""}`}
             onClick={() => setCaseSensitive((c) => !c)}
             title={t("panels.vaultSearch.matchCase")}
             aria-label={t("panels.vaultSearch.matchCase")}
@@ -426,7 +426,7 @@ export default function VaultSearch({ adapter, onOpen, onClose, labels, debounce
               : ""}
           </span>
           {shown.length > 0 && (
-            <button type="button" className="search-replace-toggle" onClick={() => void copyResults()}>
+            <button type="button" className="search-option-toggle" onClick={() => void copyResults()}>
               {copied ? t("panels.vaultSearch.copied") : t("panels.vaultSearch.copyResults")}
             </button>
           )}

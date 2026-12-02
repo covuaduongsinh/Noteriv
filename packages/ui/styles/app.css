@@ -10823,8 +10823,10 @@ body {
   color: var(--text-muted);
 }
 
-/* Vault search: replace row */
-.search-replace-toggle {
+/* Vault search: replace row. The option toggles (match case, copy) share the look but not the class,
+   so a test or style that targets the replace toggle never matches them. */
+.search-replace-toggle,
+.search-option-toggle {
   flex-shrink: 0;
   padding: 2px 8px;
   font-size: 11px;
@@ -10836,7 +10838,9 @@ body {
 }
 
 .search-replace-toggle-on,
-.search-replace-toggle:hover {
+.search-replace-toggle:hover,
+.search-option-toggle-on,
+.search-option-toggle:hover {
   color: var(--accent);
   border-color: var(--accent);
 }
