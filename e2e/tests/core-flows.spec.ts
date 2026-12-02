@@ -453,7 +453,7 @@ test("search finds the matching line as you type and opens the note there", asyn
   await page.getByTitle("Search in vault").click();
   const box = page.getByPlaceholder("Search across all notes…");
   await box.fill("e2e world"); // no Enter needed to search
-  const result = page.getByRole("option").filter({ hasText: "First" });
+  const result = page.getByRole("listbox").getByRole("option").filter({ hasText: "First" });
   await expect(result).toContainText("Hello e2e world");
   await expect(result).toContainText(":3"); // the line it is on
   await box.press("Enter");
@@ -470,13 +470,13 @@ test("search operators narrow results, and replace changes the text in every mat
   await page.getByTitle("Search in vault").click();
   const box = page.getByPlaceholder("Search across all notes…");
   await box.fill('"e2e world" file:first');
-  await expect(page.getByRole("option")).toHaveCount(1);
-  await expect(page.getByRole("option").first()).toContainText("First");
+  await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("listbox").getByRole("option").first()).toContainText("First");
 
   // Replace there and back (later tests read the original words).
   const replaceAll = async (from: string, to: string) => {
     await box.fill(from);
-    await expect(page.getByRole("option").first()).toBeVisible();
+    await expect(page.getByRole("listbox").getByRole("option").first()).toBeVisible();
     await page.locator(".search-replace-input").fill(to);
     const saved = noteSaved(to);
     await page.locator(".search-replace-btn").click();
