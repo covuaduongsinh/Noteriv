@@ -59,7 +59,7 @@ End-to-end tests run against a production build of the web app and a running API
 - **Interface text goes in the catalogs**, `packages/ui/src/i18n/locales/en.json` and `vi.json`, never hard-coded; a test fails when a key is missing from either.
 - **Commit messages** are in English, in the form `feat(area): …`, `fix(area): …`, `docs: …`.
 - Code copied from another project must be recorded in `NOTICE.md` at the time it is copied.
-- The maintainers' handbook (Vietnamese) is [`docs/dev/so-tay.md`](dev/so-tay.md); plans and session records are in `docs/plans/`.
+- The maintainers' handbook (Vietnamese) is `docs/dev/so-tay.md`; plans and session records are in `docs/plans/`.
 
 ## Plugins, themes and snippets
 

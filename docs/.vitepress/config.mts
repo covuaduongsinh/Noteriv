@@ -89,7 +89,8 @@ export default defineConfig({
   appearance: 'dark',
 
   // Internal planning notes that live in docs/ but are not user documentation.
-  srcExclude: ['intelligent-knowledge-base-plan.md'],
+  // The site is the user manual. The fork's working notes (plans, ops, dev, QA, verification) are not part of it.
+  srcExclude: ['intelligent-knowledge-base-plan.md', 'plans/**', 'ops/**', 'dev/**', 'kiem-chung/**', 'qa/**', 'perf/**', 'upstream-notes.md'],
 
   sitemap: { hostname: siteUrl },
 
