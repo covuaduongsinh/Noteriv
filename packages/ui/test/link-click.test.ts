@@ -26,6 +26,12 @@ describe("clickedLink", () => {
     expect(clickedLink(rendered('<a class="md-link" href="My%20note.md" data-click>x</a>'))).toEqual({ note: "My note.md" });
   });
 
+  it("opens the note a rendered vault link carries in data-vault-link", () => {
+    expect(clickedLink(rendered('<a class="md-link" data-vault-link="./Daily/2026-10-19.md" data-click>today</a>'))).toEqual({ note: "Daily/2026-10-19.md" });
+    expect(clickedLink(rendered('<a class="md-link" data-vault-link="&lt;My note.md&gt; &quot;Title&quot;" data-click>x</a>'))).toEqual({ note: "My note.md" });
+    expect(clickedLink(rendered('<a class="md-link" data-vault-link="#heading" data-click>x</a>'))).toBeNull();
+  });
+
   it("ignores everything else", () => {
     expect(clickedLink(rendered('<a class="md-link" href="javascript:alert(1)" data-click>x</a>'))).toBeNull();
     expect(clickedLink(rendered('<a class="md-link" href="#heading" data-click>x</a>'))).toBeNull();

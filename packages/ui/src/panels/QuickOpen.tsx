@@ -8,19 +8,27 @@ import { useLocale } from "../i18n/react";
 export interface QuickOpenLabels {
   placeholder: string;
   empty: string;
+  /** Shown before the path when a note was found by one of its aliases; `{alias}` is the alias. */
+  alsoCalled: string;
 }
 
-const defaultLabels = (): QuickOpenLabels => ({ placeholder: t("panels.quickOpen.placeholder"), empty: t("panels.quickOpen.empty") });
+const defaultLabels = (): QuickOpenLabels => ({
+  placeholder: t("panels.quickOpen.placeholder"),
+  empty: t("panels.quickOpen.empty"),
+  alsoCalled: t("panels.quickOpen.alsoCalled"),
+});
 
 export interface QuickOpenProps {
   /** Lists what can be opened. The host decides: the web app lists notes, the desktop app every file. */
   load: () => Promise<NoteRef[]>;
+  /** A note's other names (its `aliases` property) by note id, so it can be found by them too. */
+  loadAliases?: () => Promise<Map<string, string[]>>;
   onSelect: (id: string) => void;
   onClose: () => void;
   labels?: Partial<QuickOpenLabels>;
 }
 
-export default function QuickOpen({ load, onSelect, onClose, labels }: QuickOpenProps) {
+export default function QuickOpen({ load, loadAliases, onSelect, onClose, labels }: QuickOpenProps) {
   useLocale();
   const text = { ...defaultLabels(), ...labels };
   const [query, setQuery] = useState("");
@@ -41,6 +49,21 @@ export default function QuickOpen({ load, onSelect, onClose, labels }: QuickOpen
     };
   }, [load]);
 
+  // Aliases by note id, so a note can be found by its other names.
+  const [aliases, setAliases] = useState<Map<string, string[]>>(new Map());
+  useEffect(() => {
+    if (!loadAliases) return;
+    let cancelled = false;
+    loadAliases()
+      .then((found) => {
+        if (!cancelled) setAliases(found);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [loadAliases]);
+
   // Filter notes as query changes
   useEffect(() => {
     if (!query.trim()) {
@@ -50,11 +73,24 @@ export default function QuickOpen({ load, onSelect, onClose, labels }: QuickOpen
     }
     const lower = query.toLowerCase();
     const matches = notes
-      .filter((n) => n.name.toLowerCase().includes(lower) || n.path.toLowerCase().includes(lower))
+      .filter(
+        (n) =>
+          n.name.toLowerCase().includes(lower) ||
+          n.path.toLowerCase().includes(lower) ||
+          (aliases.get(n.id) ?? []).some((a) => a.toLowerCase().includes(lower))
+      )
       .slice(0, 50);
     setFiltered(matches);
     setSelectedIdx(0);
-  }, [query, notes]);
+  }, [query, notes, aliases]);
+
+  /** The alias that matched, when the name and path did not. */
+  const matchedAlias = (n: NoteRef): string | null => {
+    const lower = query.trim().toLowerCase();
+    if (!lower) return null;
+    if (n.name.toLowerCase().includes(lower) || n.path.toLowerCase().includes(lower)) return null;
+    return (aliases.get(n.id) ?? []).find((a) => a.toLowerCase().includes(lower)) ?? null;
+  };
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -116,7 +152,10 @@ export default function QuickOpen({ load, onSelect, onClose, labels }: QuickOpen
               onMouseEnter={() => setSelectedIdx(i)}
             >
               <span className="palette-item-name">{n.name}</span>
-              <span className="palette-item-path">{n.path.replace(/\.(md|markdown)$/i, "")}</span>
+              <span className="palette-item-path">
+                {matchedAlias(n) ? `${text.alsoCalled.replace("{alias}", matchedAlias(n)!)} · ` : ""}
+                {n.path.replace(/\.(md|markdown)$/i, "")}
+              </span>
             </button>
           ))}
           {filtered.length === 0 && <div className="palette-empty">{text.empty}</div>}

@@ -38,6 +38,22 @@ describe("wikilink completion", () => {
     expect(result?.options.map((o) => o.label)).toEqual(["Openings"]);
     expect(result?.from).toBe("see [[".length);
   });
+
+  it("offers a note's aliases when the vault hands out front matter, linking to the note", async () => {
+    const withHeads = Object.assign(Object.create(adapter) as MemoryVaultAdapter, {
+      frontmatterHeads: async () => [
+        { ref: { id: "Journal.md", path: "Journal.md", name: "Journal.md" }, head: "---\naliases:\n  - Diary\n---\n" },
+      ],
+    });
+    const result = await complete(wikilinkCompletions(() => withHeads, "name"), "see [[dia");
+    expect(result?.options.map((o) => o.label)).toEqual(["Diary"]);
+
+    const view = new EditorView({ state: EditorState.create({ doc: "see [[dia" }), parent: document.body });
+    const option = result!.options[0];
+    (option.apply as (v: EditorView, c: typeof option, from: number, to: number) => void)(view, option, result!.from, view.state.doc.length);
+    expect(view.state.doc.toString()).toBe("see [[Journal|Diary]]");
+    view.destroy();
+  });
 });
 
 describe("editor prefs", () => {

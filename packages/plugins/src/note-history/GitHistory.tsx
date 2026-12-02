@@ -84,7 +84,7 @@ export function GitHistory({ vault, path, currentContent, onRestore, onClose, la
               <path d="M8 4v4l2.5 2.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
             </svg>
             <span className="nh-title">{labels.gitTitle}</span>
-            <span className="nh-file-name">{path.split("/").pop()?.replace(/\.(md|markdown)$/i, "") || ""}</span>
+            <span className="nh-file-name">{path.split(/[\\/]/).pop()?.replace(/\.(md|markdown)$/i, "") || ""}</span>
           </div>
           <button onClick={onClose} className="nh-close" title={labels.close} aria-label={labels.close}>
             <svg width="14" height="14" viewBox="0 0 12 12">

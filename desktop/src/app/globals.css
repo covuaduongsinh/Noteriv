@@ -4,9 +4,216 @@
 @source "../../../packages/ui";
 @source "../../../packages/plugins/src";
 
+:root {
+  /* Inter and JetBrains Mono ship with the app (fonts.css). Settings sets --editor-font and --text-font. */
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --editor-font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  --text-font: var(--font-sans);
+  --font-mono: var(--editor-font);
+}
+
 /* Unlayered on purpose: the desktop UI was written against this reset beating Tailwind spacing utilities. */
 * {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
+}
+
+/* ─── Desktop-only rules (upstream 3.0.x); the shared stylesheet is @noteriv/ui/styles/app.css ─── */
+
+.cm-editor .cm-scroller {
+  font-family: var(--cm-font, var(--editor-font, "JetBrains Mono", "Fira Code", "Cascadia Code", monospace));
+}
+
+/* Live and View show a note as text, in the text font; Source mode and code keep the code font.
+   The choice travels in a variable, not in a stronger rule, so a snippet that sets a font on
+   `.cm-editor .cm-scroller` still has the last word. */
+.cm-editor.cm-prose {
+  --cm-font: var(--text-font, "Inter", system-ui, -apple-system, "Segoe UI", sans-serif);
+}
+
+.ribbon-btn.ribbon-btn-active {
+  color: var(--accent);
+  background: var(--bg-tertiary, #313244);
+}
+.ribbon-glyph {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.st-nav-title.st-nav-subtitle {
+  padding: 16px 10px 8px;
+}
+.st-textarea {
+  width: 220px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.st-update-note {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* The file list's sort menu */
+.sidebar-sort-menu {
+  margin: 0 8px 6px;
+  padding: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.sidebar-sort-item {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-secondary);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sidebar-sort-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.sidebar-sort-item-on {
+  color: var(--accent);
+}
+
+.sidebar-sort-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Footnotes panel rows */
+.fn-row .bl-line-num {
+  min-width: 44px;
+}
+
+.fn-missing {
+  color: var(--red);
+}
+
+/* ─── Plugin panels & settings tabs ─── */
+
+.plugin-panel {
+  width: 260px;
+  min-width: 260px;
+  user-select: text;
+}
+
+.plugin-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.plugin-settings-body {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.plugin-mount-error {
+  font-size: 12px;
+  color: var(--red);
+}
+
+/* ============================================================
+   Confirm Dialog
+   ============================================================ */
+
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(2px);
+}
+
+.confirm-dialog {
+  background: var(--bg-primary, #1e1e2e);
+  border: 1px solid var(--border, #313244);
+  border-radius: 12px;
+  width: 400px;
+  max-width: calc(100vw - 32px);
+  padding: 20px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+}
+
+.confirm-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+  color: var(--text-primary, #cdd6f4);
+}
+
+.confirm-message {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 8px 0 0;
+  color: var(--text-secondary, #a6adc8);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.confirm-btn {
+  font-size: 12px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #313244);
+  background: var(--bg-surface, #313244);
+  color: var(--text-primary, #cdd6f4);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.confirm-btn:hover {
+  background: var(--bg-hover, #45475a);
+}
+
+.confirm-btn:focus-visible {
+  outline: 2px solid var(--accent, #89b4fa);
+  outline-offset: 2px;
+}
+
+.confirm-btn-primary {
+  background: var(--accent, #89b4fa);
+  border-color: var(--accent, #89b4fa);
+  color: var(--bg-primary, #1e1e2e);
+}
+
+.confirm-btn-primary:hover {
+  background: var(--accent-hover, #74c7ec);
+  border-color: var(--accent-hover, #74c7ec);
+}
+
+.confirm-btn-danger {
+  background: var(--red, #f38ba8);
+  border-color: var(--red, #f38ba8);
+  color: var(--bg-primary, #1e1e2e);
+}
+
+.confirm-btn-danger:hover {
+  background: color-mix(in srgb, var(--red, #f38ba8) 85%, var(--text-primary, #cdd6f4));
+  border-color: color-mix(in srgb, var(--red, #f38ba8) 85%, var(--text-primary, #cdd6f4));
 }

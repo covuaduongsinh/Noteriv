@@ -54,6 +54,15 @@ export function subscribeCodeBlockRegistry(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/**
+ * Subscribe to processor registrations and removals, so open editors can
+ * re-render blocks whose renderer changed. Returns an unsubscribe function.
+ * Same as `subscribeCodeBlockRegistry`; upstream's name for it.
+ */
+export function onCodeBlockProcessorsChange(listener: () => void): () => void {
+  return subscribeCodeBlockRegistry(listener);
+}
+
 function bump() {
   registryVersion++;
   listeners.forEach((l) => l());

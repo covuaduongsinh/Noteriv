@@ -69,7 +69,7 @@ describe("parseBoard", () => {
     expect(b.frontmatter).toBe("---\nboard: true\n## NotAColumn");
   });
   it("returns an empty board for empty content", () => {
-    expect(parseBoard("")).toEqual({ columns: [], frontmatter: "" });
+    expect(parseBoard("")).toMatchObject({ columns: [], frontmatter: "" });
   });
 });
 

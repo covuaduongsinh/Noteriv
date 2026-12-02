@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import {
   HotkeyBinding,
   HotkeyAction,
@@ -13,6 +14,7 @@ import {
   DEFAULT_SETTINGS,
   ACCENT_COLORS,
   EDITOR_FONTS,
+  TEXT_FONTS,
   AUTO_SAVE_OPTIONS,
   SYNC_OPTIONS,
   PDF_COLUMN_LAYOUT_OPTIONS,
@@ -21,6 +23,7 @@ import {
   SYNC_PROVIDERS,
   FOLDER_DIRECTIONS,
   type SyncProviderType,
+  providerConfig,
 } from "@/lib/sync-providers";
 import ThemePicker from "@/components/ThemePicker";
 import { CorePluginsSection, type HostPanel } from "@noteriv/ui/plugins";
@@ -33,6 +36,9 @@ type Section = "general" | "appearance" | "editor" | "shortcuts" | "sync" | "cor
 
 /** Sections in nav order; their names are `settings.sections.<id>` in the i18n catalog. */
 const SECTIONS: Section[] = ["general", "appearance", "editor", "shortcuts", "sync", "corePlugins", "ecosystem"];
+
+/** Where a copy that cannot replace itself sends you for the new version (the updater reads the same releases). */
+const DOWNLOAD_PAGE = "https://github.com/thejacedev/Noteriv/releases/latest";
 
 /** Extract the hostname from an https or SSH git remote URL. */
 function gitRemoteHost(url: string): string {
@@ -214,6 +220,79 @@ export default function SettingsModal({
       <Row label={t("settings.autoUpdateLinks.label")} desc={t("settings.autoUpdateLinks.desc")}>
         <Toggle checked={settings.autoUpdateLinks} onChange={(v) => update({ autoUpdateLinks: v })} />
       </Row>
+      <Row label="New link format" desc="How the path is written in a link the app adds for you. Links you already have are not changed.">
+        <select
+          className="st-select"
+          value={settings.linkFormat}
+          onChange={(e) => update({ linkFormat: e.target.value as AppSettings["linkFormat"] })}
+        >
+          <option value="shortest">Shortest path when possible</option>
+          <option value="relative">Relative path to file</option>
+          <option value="absolute">Absolute path in vault</option>
+        </select>
+      </Row>
+      <Row label="Use [[Wikilinks]]" desc="Turn off to write new links as [text](path.md), which other markdown apps read too.">
+        <Toggle checked={settings.useWikilinks} onChange={(v) => update({ useWikilinks: v })} />
+      </Row>
+      <Row label="New notes go" desc="Where a new note is created.">
+        <select
+          className="st-select"
+          value={settings.newNoteLocation}
+          onChange={(e) => update({ newNoteLocation: e.target.value as AppSettings["newNoteLocation"] })}
+        >
+          <option value="root">At the top of the vault</option>
+          <option value="current">Beside the open note</option>
+          <option value="folder">In a folder I choose</option>
+        </select>
+      </Row>
+      {settings.newNoteLocation === "folder" && (
+        <Row label="Folder for new notes" desc="A folder inside the vault, such as Inbox. It is created if it does not exist.">
+          <input
+            className="st-text-input"
+            type="text"
+            value={settings.newNoteFolder}
+            placeholder="Inbox"
+            onChange={(e) => update({ newNoteFolder: e.target.value })}
+          />
+        </Row>
+      )}
+      <Row label="Attachment folder" desc="The folder inside the vault that dropped images, recordings and files added in the attachment manager are saved to.">
+        <input
+          className="st-text-input"
+          type="text"
+          value={settings.attachmentFolder}
+          placeholder="attachments"
+          onChange={(e) => update({ attachmentFolder: e.target.value })}
+        />
+      </Row>
+      <Row label="Deleted files" desc="The app's trash lets you restore a note from the Trash view. The system trash is your computer's own.">
+        <select
+          className="st-select"
+          value={settings.deletedFiles}
+          onChange={(e) => update({ deletedFiles: e.target.value as AppSettings["deletedFiles"] })}
+        >
+          <option value="noteriv">Move to Noteriv&apos;s trash</option>
+          <option value="system">Move to the system trash</option>
+        </select>
+      </Row>
+      <Row label="Excluded files" desc="Left out of search, the graph, Quick Open and link suggestions. One per line: a folder or file path such as Archive, or *.tmp for an ending.">
+        <textarea
+          className="st-text-input st-textarea"
+          rows={3}
+          value={settings.excludedFiles}
+          placeholder={"Archive\nTemplates"}
+          onChange={(e) => update({ excludedFiles: e.target.value })}
+        />
+      </Row>
+      <Row label="Reveal the open note" desc="Open the file list at the note you open.">
+        <Toggle checked={settings.autoRevealFile} onChange={(v) => update({ autoRevealFile: v })} />
+      </Row>
+      <Row
+        label="Open web links in the reader"
+        desc="A web link in a note opens in Noteriv's reader, which shows the page's text without its scripts, instead of in your browser. The reader can save a page as a note."
+      >
+        <Toggle checked={settings.openLinksInReader} onChange={(v) => update({ openLinksInReader: v })} />
+      </Row>
       <Row label={t("settings.autoCollapse.label")} desc={t("settings.autoCollapse.desc")}>
         <Toggle checked={settings.autoCollapseSidebar} onChange={(v) => update({ autoCollapseSidebar: v })} />
       </Row>
@@ -280,13 +359,30 @@ export default function SettingsModal({
             <button className="st-test-btn" onClick={handleCheckForUpdates}>{t("desktop.settings.updater.checkAgain")}</button>
           </div>
         )}
-        {updateStatus === "available" && (
+        {updateStatus === "available" && updateInfo.canInstall && (
           <div className="st-update-status">
             <span className="st-update-version">{t("desktop.settings.updater.available", { version: updateInfo.version ?? "" })}</span>
             <button className="st-test-btn st-update-download-btn" onClick={handleDownloadUpdate}>
               {t("desktop.settings.updater.download")}
             </button>
           </div>
+        )}
+        {updateStatus === "available" && !updateInfo.canInstall && (
+          <>
+            <div className="st-update-status">
+              <span className="st-update-version">v{updateInfo.version} available</span>
+              <button
+                className="st-test-btn st-update-download-btn"
+                onClick={() => window.electronAPI?.openExternal(DOWNLOAD_PAGE)}
+              >
+                Open Download Page
+              </button>
+            </div>
+            <div className="st-update-note">
+              This copy of Noteriv was installed as a package or built from source, so it cannot replace itself.
+              Install the new version the way you installed this one.
+            </div>
+          </>
         )}
         {updateStatus === "downloading" && (
           <div className="st-update-status">
@@ -357,6 +453,17 @@ export default function SettingsModal({
           format={(v) => v.toFixed(2)}
           onChange={(v) => update({ lineHeight: v })}
         />
+      </Row>
+      <Row label="Text font" desc="Font for note text in Live and View.">
+        <select
+          className="st-select"
+          value={TEXT_FONTS.some((f) => f.value === settings.textFont) ? settings.textFont : "Inter"}
+          onChange={(e) => update({ textFont: e.target.value })}
+        >
+          {TEXT_FONTS.map((f) => (
+            <option key={f.value} value={f.value}>{f.name}</option>
+          ))}
+        </select>
       </Row>
       <Row label={t("settings.editorFont.label")} desc={t("settings.editorFont.desc")}>
         <select
@@ -474,7 +581,13 @@ export default function SettingsModal({
   const [updateStatus, setUpdateStatus] = useState<
     "idle" | "checking" | "available" | "downloading" | "downloaded" | "error" | "up-to-date"
   >("idle");
-  const [updateInfo, setUpdateInfo] = useState<{ version?: string; percent?: number; error?: string }>({});
+  const [updateInfo, setUpdateInfo] = useState<{
+    version?: string;
+    percent?: number;
+    error?: string;
+    /** False for a copy that cannot replace itself (a .deb, an .rpm, a build from source). */
+    canInstall?: boolean;
+  }>({});
   // True when the platform manages updates itself (Flatpak/Flathub) or self-update
   // is unavailable (portable). The whole update UI is hidden in that case.
   const [updateManaged, setUpdateManaged] = useState(false);
@@ -499,7 +612,7 @@ export default function SettingsModal({
       setUpdateInfo({ error: result.error });
     } else if (result.available) {
       setUpdateStatus("available");
-      setUpdateInfo({ version: result.version });
+      setUpdateInfo({ version: result.version, canInstall: result.canInstall });
     } else {
       setUpdateStatus("up-to-date");
     }
@@ -522,10 +635,10 @@ export default function SettingsModal({
       setUpdateInfo({ error: data.message });
     });
 
-    const ok = await window.electronAPI.updaterDownload();
-    if (!ok) {
+    const result = await window.electronAPI.updaterDownload();
+    if (!result.ok) {
       setUpdateStatus("error");
-      setUpdateInfo({ error: t("desktop.settings.updater.downloadFailed") });
+      setUpdateInfo({ error: result.error || t("desktop.settings.updater.downloadFailed") });
     }
 
     // Cleanup listeners after a delay to catch events
@@ -591,21 +704,28 @@ export default function SettingsModal({
     setRemoteError("");
     setRemoteSaved(false);
     try {
+      const trimmed = remoteUrl.trim().replace(/\/+$/, "");
       const status = await window.electronAPI.gitStatus(vault.path);
-      if (!status.isRepo) {
-        await window.electronAPI.gitInit(vault.path);
-      }
-      const trimmed = remoteUrl.trim();
       if (trimmed) {
+        if (!status.isRepo) {
+          await window.electronAPI.gitInit(vault.path);
+        }
         await window.electronAPI.gitSetRemote(vault.path, trimmed);
+      } else if (status.isRepo) {
+        // An empty URL removes the remote from the repository as well, so
+        // nothing keeps syncing against it.
+        await window.electronAPI.gitSetRemote(vault.path, "");
       }
       const updated = await window.electronAPI.updateVault(vault.id, {
         gitRemote: trimmed || null,
       });
       if (updated) onVaultUpdate(updated);
+      setRemoteUrl(trimmed);
       setRemoteSaved(true);
     } catch (err: unknown) {
-      setRemoteError(err instanceof Error ? err.message : t("desktop.sync.remote.saveFailed"));
+      setRemoteError(
+        typeof err === "string" ? err : err instanceof Error ? err.message : t("desktop.sync.remote.saveFailed")
+      );
     } finally {
       setSavingRemote(false);
     }
@@ -648,6 +768,13 @@ export default function SettingsModal({
 
   const handleDisconnectToken = async () => {
     if (!window.electronAPI || !vault) return;
+    const confirmed = await confirmDialog({
+      title: "Disconnect your git account?",
+      message: "The stored token for this vault will be removed. Sync stops until you add a token again.",
+      confirmLabel: "Disconnect",
+      danger: true,
+    });
+    if (!confirmed) return;
     await window.electronAPI.authRemoveToken(vault.id);
     setGhUser(null);
     setHasToken(false);
@@ -659,11 +786,10 @@ export default function SettingsModal({
     setTestResult(null);
     try {
       const provider = settings.extraSyncProvider as SyncProviderType;
-      const config =
-        provider === "folder" ? settings.folderSync :
-        provider === "webdav" ? settings.webdavSync : null;
+      const config = providerConfig(settings);
       if (!config) return;
-      const result = await window.electronAPI.syncProviderTest(provider, config);
+      // The vault lets the folder test refuse a target that sync would refuse.
+      const result = await window.electronAPI.syncProviderTest(provider, config, vault?.path);
       setTestResult(result);
     } catch (e: unknown) {
       setTestResult({ ok: false, error: e instanceof Error ? e.message : t("desktop.sync.unknownError") });
@@ -845,20 +971,26 @@ export default function SettingsModal({
 
       <div className="st-divider" />
       <div className="st-group-label">{t("desktop.sync.extra")}</div>
-      <Row label={t("desktop.sync.provider.label")} desc={t("desktop.sync.provider.desc")}>
-        <select
-          className="st-select"
-          value={settings.extraSyncProvider}
-          onChange={(e) => {
-            update({ extraSyncProvider: e.target.value as SyncProviderType });
-            setTestResult(null);
-          }}
-        >
-          {SYNC_PROVIDERS.map((p) => (
-            <option key={p.type} value={p.type}>{p.name()}</option>
-          ))}
-        </select>
-      </Row>
+      {!vault ? (
+        <div className="st-row-desc" style={{ padding: "8px 0" }}>
+          Open a vault to set up folder or WebDAV sync.
+        </div>
+      ) : (
+        <Row label={t("desktop.sync.provider.label")} desc={t("desktop.sync.provider.desc")}>
+          <select
+            className="st-select"
+            value={settings.extraSyncProvider}
+            onChange={(e) => {
+              update({ extraSyncProvider: e.target.value as SyncProviderType });
+              setTestResult(null);
+            }}
+          >
+            {SYNC_PROVIDERS.map((p) => (
+              <option key={p.type} value={p.type}>{p.name()}</option>
+            ))}
+          </select>
+        </Row>
+      )}
       {settings.extraSyncProvider !== "none" && (
         <div className="st-provider-desc">
           {SYNC_PROVIDERS.find((p) => p.type === settings.extraSyncProvider)?.description()}
@@ -926,6 +1058,53 @@ export default function SettingsModal({
               value={settings.webdavSync.remotePath}
               onChange={(e) => update({ webdavSync: { ...settings.webdavSync, remotePath: e.target.value } })}
               placeholder="/Noteriv"
+            />
+          </Row>
+          <Row
+            label="Encryption password"
+            desc="Leave empty for no encryption. With a password, the contents of every file are encrypted on this device before they are uploaded; file and folder names stay readable on the server. It has to be started on an empty remote folder, and every device needs the same password. Without the password the copies on the server cannot be read by anyone, you included. The notes on this device are never encrypted."
+          >
+            <input
+              type="password"
+              className="st-text-input"
+              value={settings.webdavSync.encryptionPassword ?? ""}
+              onChange={(e) => update({ webdavSync: { ...settings.webdavSync, encryptionPassword: e.target.value } })}
+              placeholder="No encryption"
+              autoComplete="new-password"
+            />
+          </Row>
+        </>
+      )}
+
+      {/* What to sync: the same for the cloud folder and WebDAV */}
+      {settings.extraSyncProvider !== "none" && (
+        <>
+          <Row label="Images" desc="Sync pictures (png, jpg, gif, svg, webp and the like).">
+            <Toggle checked={settings.syncFilter.images} onChange={(v) => update({ syncFilter: { ...settings.syncFilter, images: v } })} />
+          </Row>
+          <Row label="PDFs" desc="Sync PDF files.">
+            <Toggle checked={settings.syncFilter.pdfs} onChange={(v) => update({ syncFilter: { ...settings.syncFilter, pdfs: v } })} />
+          </Row>
+          <Row label="Audio" desc="Sync sound files (mp3, wav, m4a, ogg, flac) and recordings made in the app. Off unless you turn it on: they are large.">
+            <Toggle checked={settings.syncFilter.audio} onChange={(v) => update({ syncFilter: { ...settings.syncFilter, audio: v } })} />
+          </Row>
+          <Row label="Video" desc="Sync video files (mp4, webm, mov, mkv). Off unless you turn it on.">
+            <Toggle checked={settings.syncFilter.video} onChange={(v) => update({ syncFilter: { ...settings.syncFilter, video: v } })} />
+          </Row>
+          <Row label="Vault settings" desc="Sync this vault's bookmarks, property types and saved layouts, so they are the same on every device. When two devices changed one of them, the newer wins.">
+            <Toggle checked={settings.syncFilter.settings} onChange={(v) => update({ syncFilter: { ...settings.syncFilter, settings: v } })} />
+          </Row>
+          <Row
+            label="Folders to leave out"
+            desc="One folder to a line, as a path inside the vault (Archive, Work/Private). A folder left out is not synced from this device and is left alone on the other side: nothing in it is copied or deleted."
+          >
+            <textarea
+              className="st-textarea"
+              rows={3}
+              value={settings.syncFilter.excludeFolders}
+              onChange={(e) => update({ syncFilter: { ...settings.syncFilter, excludeFolders: e.target.value } })}
+              placeholder={"Archive\nWork/Private"}
+              spellCheck={false}
             />
           </Row>
         </>

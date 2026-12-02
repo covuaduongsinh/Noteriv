@@ -176,7 +176,7 @@ export default function BookmarksPanel({
         ListFooterComponent={
           bookmarks.length > 0 ? (
             <Text style={[styles.swipeHint, { color: colors.textMuted }]}>{t('phone.bookmarksPanel.swipeHint')}</Text>
-          ) : null
+          ) : undefined
         }
       />
     </View>

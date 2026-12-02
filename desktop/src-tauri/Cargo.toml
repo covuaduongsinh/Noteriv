@@ -1,6 +1,6 @@
 [package]
 name = "noteriv"
-version = "2.4.3"
+version = "3.0.7"
 description = "Noteriv — markdown editor with plugins, themes, sync"
 authors = ["Jace Sleeman <jace@noteriv.com>"]
 edition = "2021"
@@ -21,6 +21,8 @@ tauri-plugin-shell = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# noteriv:// links, and one running copy of the app that later launches hand their arguments to
+tauri-plugin-deep-link = "2"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,9 +41,13 @@ tiny_http = "0.12"
 # (No OS keyring — see src/auth.rs for rationale. Disk-only matches Electron.)
 
 # Encoding helpers
+atomicwrites = "0.4"
 base64 = "0.22"
+sha2 = "0.10"
 urlencoding = "2"
 url = "2"
+# Web reader: pages that are not UTF-8
+encoding_rs = "0.8"
 
 # Date/time
 chrono = { version = "0.4", features = ["serde"] }
@@ -59,8 +65,33 @@ rand = "0.8"
 # Git timeout (std::process::Command has no native timeout)
 wait-timeout = "0.2"
 
-# WebDAV: minimal XML parsing
+# Vault search: /regular expressions/ in a query
+regex = "1"
+# Deleting to the system's own trash, when the user chooses that
+trash = "5"
+# WebDAV: minimal XML parsing. Also streams Evernote exports (see src/importers).
 quick-xml = { version = "0.36", features = ["serialize"] }
+
+# Importers (src/importers): zip archives from Notion, Google Takeout, Bear and
+# Textpack, and an HTML parser for Evernote and HTML files. All three are
+# already in the lockfile through Tauri; zip's default features would add
+# compression libraries that are not, so only deflate through flate2 is on.
+zip = { version = "4.6", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+html5ever = "0.29"
+
+# Sync encryption
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+zeroize = "1"
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+
+# The version Tauri itself uses on Linux: the clipboard and the paste keys of
+# a window are read through it (src/clipboard.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

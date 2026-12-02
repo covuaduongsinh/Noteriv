@@ -1,5 +1,6 @@
 {
   "editor": {
+    "wikilinkAliasOf": "alias of {note}",
     "toolbar": {
       "label": "Formatting toolbar",
       "bold": "Bold",
@@ -69,11 +70,15 @@
   "panels": {
     "quickOpen": {
       "placeholder": "Type to search notes...",
-      "empty": "No notes found"
+      "empty": "No notes found",
+      "alsoCalled": "also called {alias}"
     },
     "commandPalette": {
       "placeholder": "Type a command...",
       "recent": "Recent",
+      "pinned": "Pinned",
+      "pin": "Pin to the top",
+      "unpin": "Unpin",
       "empty": "No commands found"
     },
     "vaultSearch": {
@@ -2023,8 +2028,20 @@
       "formatting": "Formatting",
       "sync": "Sync",
       "ecosystem": "Ecosystem",
-      "developer": "Developer"
+      "developer": "Developer",
+      "knowledge": "Knowledge"
     },
+    "manageWorkspaces": "Manage Workspace Layouts",
+    "saveWorkspaceLayout": "Save Workspace Layout",
+    "newBase": "Create New Base",
+    "openInNewWindow": "Open the Note in a New Window",
+    "moveToNewWindow": "Move the Note to a New Window",
+    "openWebReader": "Open the Web Page Reader",
+    "revealActiveFile": "Reveal the Open Note in the File List",
+    "collapseAllFolders": "Collapse All Folders",
+    "foldAll": "Fold All Headings and Lists",
+    "unfoldAll": "Unfold All Headings and Lists",
+    "knowledgeIngest": "Knowledge: Ingest Source",
     "save": "Save",
     "saveAs": "Save As",
     "newFile": "New File",

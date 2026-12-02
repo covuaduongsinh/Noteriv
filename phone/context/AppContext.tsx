@@ -5,7 +5,16 @@ import * as VaultOps from '@/lib/vault';
 import * as FS from '@/lib/file-system';
 import * as GitSync from '@/lib/provider-sync';
 import { applyLanguage } from '@/lib/i18n';
+import { NoteSession } from '@/lib/note-session';
 import { vaultFileUri, vaultRelativePath, writeConflictCopy } from '@/lib/sync-state';
+import * as WebDav from '@/lib/webdav-sync';
+
+/** The sync timers tick this often. */
+const SYNC_TICK_MS = 5_000;
+/** A vault syncs with its WebDAV folder every this many ticks: once a minute. */
+const WEBDAV_EVERY_TICKS = 12;
+/** A vault with a Git remote syncs this often. */
+const GIT_SYNC_MS = 60_000;
 
 interface AppContextType {
   // Vault
@@ -32,10 +41,25 @@ interface AppContextType {
   applyPathMoves: (moves: { from: string; to: string }[]) => void;
   setContent: (content: string) => void;
   saveFile: () => Promise<boolean>;
+  /** Write the open note if it has unsaved text. True when nothing is left unsaved. */
+  flushFile: () => boolean;
   files: FileEntry[];
   currentDir: string;
   setCurrentDir: (dir: string) => void;
   refreshFiles: () => void;
+
+  /**
+   * Run a Git sync that a screen asks for (connecting a remote, "Sync Now"),
+   * after any sync that is already running and with the automatic ones held
+   * off until it ends.
+   */
+  syncGit: (work: () => Promise<GitSync.SyncResult>) => Promise<GitSync.SyncResult>;
+
+  // WebDAV sync
+  /** Sync a vault with a WebDAV folder now, after any sync that is already running. Throws when the server cannot be used. */
+  syncWebDav: (vault: WebDav.SyncedVault, cfg: WebDav.WebDavConfig) => Promise<WebDav.Outcome>;
+  /** Ask for the open vault's WebDAV sync to run soon instead of at its next turn. */
+  requestWebDavSync: () => void;
 
   // Setup
   setupComplete: boolean;
@@ -74,43 +98,62 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // The sync timers outlive renders, so they read the open folder through a ref.
   const currentDirRef = useRef(currentDir);
   currentDirRef.current = currentDir;
-  // The sync timer outlives renders; it reads the open note through refs, not the values of the render that
-  // started it (which would save stale text over the note).
-  const editorRef = useRef({ isDirty, currentFile, content, vaultPath: vault?.path ?? '' });
-  editorRef.current = { isDirty, currentFile, content, vaultPath: vault?.path ?? '' };
-  // The open note's text as last read from or written to disk, to tell when a sync changed it underneath.
-  const diskText = useRef<string | null>(null);
+  const vaultIdRef = useRef<string | null>(null);
+  const vaultPathRef = useRef<string | null>(null);
+  useEffect(() => {
+    vaultIdRef.current = vault?.id ?? null;
+    vaultPathRef.current = vault?.path ?? null;
+  }, [vault?.id, vault?.path]);
+  /** Set while the open vault syncs over WebDAV: makes its next sync due at once. */
+  const wakeWebDav = useRef<(() => void) | null>(null);
 
-  // Every sync, whoever starts it (the timers below, Settings), saves the open note first and checks it after.
+  // The open note's latest text lives outside React state. A timer, the back
+  // button or a sync runs with the state of an older render, and used to save
+  // the text of that render: auto-save wrote the note as it was after the
+  // first keystroke and then marked it saved. Every save goes through here.
+  const [note] = useState(() => new NoteSession(FS.writeFile));
+
+  const flushFile = useCallback((): boolean => {
+    const ok = note.flush();
+    setIsDirty(note.dirty);
+    return ok;
+  }, [note]);
+
+  /**
+   * After a sync pulled: if it replaced the open note's file, show the new
+   * text. If the editor has unsaved text by then, that text stays and the
+   * pulled version is kept beside the note as a conflict copy, the way sync
+   * itself keeps both.
+   */
+  const takeOpenNoteFromDisk = useCallback(async (vaultPath: string) => {
+    const file = note.file;
+    if (!file) return;
+    const onDisk = await FS.readFile(file);
+    if (note.file !== file) return; // another note was opened meanwhile
+    const change = note.reconcile(onDisk);
+    if (change === 'reloaded') {
+      setContentState(note.content);
+      setIsDirty(false);
+    } else if (change === 'conflict' && onDisk !== null) {
+      // Named as web and desktop name their conflict copies, under the first name not holding other text.
+      await writeConflictCopy(vaultPath, vaultRelativePath(vaultPath, file), onDisk);
+    }
+  }, [note]);
+
+  // Every Git sync, whoever starts it (the timers below, Settings, setup), runs in the one queue in
+  // lib/provider-sync.ts, which saves the open note first and checks it after through these hooks.
   useEffect(() => {
     GitSync.setSyncHooks({
-      before: async () => {
-        const open = editorRef.current;
-        if (open.isDirty && open.currentFile && FS.writeFile(open.currentFile, open.content)) {
-          setIsDirty(false);
-        }
-        // What is on disk now, as read back: the comparison after the sync must not trip over the write itself.
-        if (open.currentFile) diskText.current = await FS.readFile(open.currentFile);
+      before: () => {
+        flushFile();
       },
       after: async () => {
-        const file = editorRef.current.currentFile;
-        if (!file) return;
-        const disk = await FS.readFile(file);
-        // The note open and its typing as of now, not as of before the read.
-        const open = editorRef.current;
-        if (open.currentFile !== file || disk === null || disk === diskText.current) return;
-        if (open.isDirty) {
-          // Typed during the sync, over text the sync replaced: the editor keeps the typing, and the version the
-          // sync brought stays beside the note, so saving does not silently drop it.
-          await writeConflictCopy(open.vaultPath, vaultRelativePath(open.vaultPath, open.currentFile), disk);
-        } else {
-          setContentState(disk);
-        }
-        diskText.current = disk;
+        const path = vaultPathRef.current;
+        if (path) await takeOpenNoteFromDisk(path);
       },
     });
     return () => GitSync.setSyncHooks({});
-  }, []);
+  }, [flushFile, takeOpenNoteFromDisk]);
 
   // Initialize
   useEffect(() => {
@@ -150,13 +193,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (autoSaveTimer.current) clearInterval(autoSaveTimer.current);
     if (settings.autoSaveInterval > 0 && currentFile) {
       autoSaveTimer.current = setInterval(() => {
-        if (isDirty) saveFile();
+        flushFile();
       }, settings.autoSaveInterval * 1000);
     }
     return () => {
       if (autoSaveTimer.current) clearInterval(autoSaveTimer.current);
     };
-  }, [settings.autoSaveInterval, currentFile, isDirty]);
+  }, [settings.autoSaveInterval, currentFile, flushFile]);
 
   // Save workspace on changes
   useEffect(() => {
@@ -179,8 +222,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         console.log('[Noteriv] Auto-pulling from remote...');
         const result = await GitSync.pull(vault.path, token, vault.gitRemote!, vault.gitBranch || undefined, vault.gitProvider);
         console.log(`[Noteriv] Pull complete: ${result.pulled} files, ${result.errors.length} errors`);
-        if (result.pulled > 0 && currentDirRef.current) {
-          setFiles(FS.readDir(currentDirRef.current));
+        if (result.pulled > 0) {
+          await takeOpenNoteFromDisk(vault.path);
+          if (currentDirRef.current) setFiles(FS.readDir(currentDirRef.current));
         }
       } catch (err) {
         console.warn('[Noteriv] Auto-pull failed:', err);
@@ -188,7 +232,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         syncInFlight.current = false;
       }
     })();
-  }, [vault?.id, vault?.gitRemote]);
+  }, [vault?.id, vault?.gitRemote, vault?.gitBranch]);
 
   // Auto-sync every minute (pull + push if changes)
   useEffect(() => {
@@ -205,20 +249,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const token = await GitSync.getVaultToken(vault.id);
         if (!token) return;
+        // Sync compares what is on disk, so the open note's latest text goes
+        // there first.
+        flushFile();
         const result = await GitSync.sync(vault.path, token, vault.gitRemote!, vault.gitBranch || undefined, vault.gitProvider);
         if (result.errors.length > 0) {
           console.warn('[Noteriv] Sync errors:', result.errors);
         }
         // Pulled changes include notes deleted on the remote; refresh so the
-        // list doesn't keep offering a note that no longer exists.
-        if (result.pulled > 0 && currentDirRef.current) {
-          setFiles(FS.readDir(currentDirRef.current));
+        // list doesn't keep offering a note that no longer exists. A newer
+        // version of the open note has to reach the editor too, or the next
+        // edit would write the old text back over it.
+        if (result.pulled > 0) {
+          await takeOpenNoteFromDisk(vault.path);
+          if (currentDirRef.current) setFiles(FS.readDir(currentDirRef.current));
         }
       } catch {
       } finally {
         syncInFlight.current = false;
       }
-    }, 60_000);
+    }, GIT_SYNC_MS);
 
     return () => {
       if (autoSyncTimer.current) {
@@ -226,7 +276,131 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         autoSyncTimer.current = null;
       }
     };
-  }, [vault?.id, vault?.gitRemote]);
+  }, [vault?.id, vault?.gitRemote, vault?.gitBranch]);
+
+  /**
+   * A Git sync that a screen asks for. It takes its turn like every other
+   * sync. Until 1.2.0 the settings screen synced on its own while the pull of
+   * a vault that had just got its remote, and then the 5-second sync, ran
+   * beside it: two syncs of one vault each uploaded the notes the other was
+   * uploading, the server turned one of them down ("A file with this name
+   * already exists"), and the screen read "Sync failed" right after a remote
+   * was connected, though every note had arrived.
+   *
+   * `work` may also save the remote on the vault first: the automatic syncs
+   * it sets off then find this one running and leave the vault alone.
+   */
+  const syncGit = useCallback(async (work: () => Promise<GitSync.SyncResult>): Promise<GitSync.SyncResult> => {
+    while (syncInFlight.current) await new Promise((resolve) => setTimeout(resolve, 250));
+    syncInFlight.current = true;
+    try {
+      // Sync compares what is on disk, so the open note's latest text goes there first.
+      flushFile();
+      const result = await work();
+      const path = vaultPathRef.current;
+      if (result.pulled > 0 && path) {
+        await takeOpenNoteFromDisk(path);
+        if (currentDirRef.current) setFiles(FS.readDir(currentDirRef.current));
+      }
+      return result;
+    } finally {
+      syncInFlight.current = false;
+    }
+  }, [flushFile, takeOpenNoteFromDisk]);
+
+  /**
+   * One WebDAV sync of a vault. Only one sync of any kind runs at a time:
+   * with `wait` this one takes its turn after the one that is running, and
+   * without it gives up (null) so a timer can try again at its next tick.
+   */
+  const runWebDav = useCallback(async (target: WebDav.SyncedVault, cfg: WebDav.WebDavConfig, wait: boolean): Promise<WebDav.Outcome | null> => {
+    while (syncInFlight.current) {
+      if (!wait) return null;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    syncInFlight.current = true;
+    try {
+      // Sync compares what is on disk, so the open note's latest text goes there first.
+      flushFile();
+      const outcome = await WebDav.syncVault(target, cfg);
+      // A note that was replaced, trashed or copied may be the one that is
+      // open, or one the list shows.
+      if (vaultIdRef.current === target.id && outcome.pulled + outcome.deleted + outcome.conflicts > 0) {
+        await takeOpenNoteFromDisk(target.path);
+        if (currentDirRef.current) setFiles(FS.readDir(currentDirRef.current));
+      }
+      return outcome;
+    } finally {
+      syncInFlight.current = false;
+    }
+  }, [flushFile, takeOpenNoteFromDisk]);
+
+  // WebDAV sync: when the vault opens, then once a minute while the app is open.
+  const davVaultId = vault?.id;
+  const davVaultPath = vault?.path;
+  const davUrl = vault?.webdav?.url;
+  const davUsername = vault?.webdav?.username;
+  const davRemotePath = vault?.webdav?.remotePath;
+  const davCertificate = vault?.webdav?.clientCertificate ?? null;
+  useEffect(() => {
+    if (!davVaultId || !davVaultPath || !davUrl) return;
+    const target: WebDav.SyncedVault = {
+      id: davVaultId,
+      path: davVaultPath,
+      webdav: {
+        url: davUrl,
+        username: davUsername ?? '',
+        remotePath: davRemotePath ?? '/',
+        ...(davCertificate ? { clientCertificate: davCertificate } : {}),
+      },
+    };
+    let due = true;
+    let ticks = 0;
+    let stopped = false;
+
+    const attempt = async () => {
+      if (stopped || !due) return;
+      try {
+        // Read each time, so a changed password is used from the next sync on.
+        const cfg = await WebDav.vaultConfig(target);
+        if (stopped || !cfg || syncInFlight.current) return;
+        // Whatever happens next, the following try is a full turn away: a
+        // server that cannot be reached is not asked again every few seconds.
+        due = false;
+        ticks = 0;
+        const outcome = await runWebDav(target, cfg, false);
+        if (outcome === null) due = true;
+        else if (outcome.errors.length > 0) console.warn('[Noteriv] WebDAV sync errors:', outcome.errors);
+      } catch (err) {
+        console.warn('[Noteriv] WebDAV sync failed:', err);
+      }
+    };
+
+    attempt();
+    const timer = setInterval(() => {
+      ticks += 1;
+      if (ticks >= WEBDAV_EVERY_TICKS) due = true;
+      attempt();
+    }, SYNC_TICK_MS);
+    wakeWebDav.current = () => {
+      due = true;
+      attempt();
+    };
+
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      wakeWebDav.current = null;
+    };
+  }, [davVaultId, davVaultPath, davUrl, davUsername, davRemotePath, davCertificate, runWebDav]);
+
+  const syncWebDav = useCallback(async (target: WebDav.SyncedVault, cfg: WebDav.WebDavConfig): Promise<WebDav.Outcome> => {
+    return (await runWebDav(target, cfg, true)) as WebDav.Outcome;
+  }, [runWebDav]);
+
+  const requestWebDavSync = useCallback(() => {
+    wakeWebDav.current?.();
+  }, []);
 
   const refreshFiles = useCallback(() => {
     if (!currentDir) return;
@@ -251,6 +425,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const v = await VaultOps.getActiveVault();
     if (v) {
       hasPulledOnOpen.current = false; // Reset so new vault triggers pull
+      flushFile();
+      note.open(null, '');
       setVault(v);
       setCurrentDirState(v.path);
       setCurrentFileState(null);
@@ -259,7 +435,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const ws = await VaultOps.loadWorkspace(v.id);
       setWorkspace(ws);
     }
-  }, [vault, workspace]);
+  }, [vault, workspace, note, flushFile]);
 
   const createVaultFn = useCallback(async (name: string) => {
     const v = await VaultOps.createVault(name);
@@ -297,17 +473,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setCurrentFile = useCallback(async (path: string | null) => {
-    // Save current file if dirty
-    if (isDirty && currentFile) {
-      FS.writeFile(currentFile, content);
-      setIsDirty(false);
-    }
+    // The note being left is saved first. Opening the note that is already
+    // open means "read it again" (a snapshot was just restored over it), so
+    // its unsaved text must not be written back over the file.
+    if (path !== note.file) flushFile();
 
     setCurrentFileState(path);
     if (path) {
       const fileContent = await FS.readFile(path);
-      diskText.current = fileContent;
-      setContentState(fileContent ?? '');
+      note.open(path, fileContent ?? '');
+      setContentState(note.content);
       setIsDirty(false);
       // Update open tabs
       setWorkspace((prev) => {
@@ -317,16 +492,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ...prev, openTabs: tabs, activeTab: path };
       });
     } else {
+      note.open(null, '');
       setContentState('');
       setIsDirty(false);
     }
-  }, [currentFile, content, isDirty]);
+  }, [note, flushFile]);
 
   const applyPathMoves = useCallback((moves: { from: string; to: string }[]) => {
     if (!vault || moves.length === 0) return;
     const moved = new Map(moves.map((m) => [m.from, vaultFileUri(vault.path, m.to)]));
     const follow = (uri: string) => moved.get(vaultRelativePath(vault.path, uri)) ?? uri;
     // The open note's URI changes too, so a later save writes the new path, not the old one back.
+    if (note.file) note.file = follow(note.file);
     setCurrentFileState((prev) => (prev ? follow(prev) : prev));
     setWorkspace((prev) => ({
       ...prev,
@@ -334,22 +511,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       activeTab: prev.activeTab ? follow(prev.activeTab) : prev.activeTab,
       bookmarks: prev.bookmarks?.map(follow),
     }));
-  }, [vault]);
+  }, [vault, note]);
 
   const setContent = useCallback((newContent: string) => {
+    note.edit(newContent);
     setContentState(newContent);
     setIsDirty(true);
-  }, []);
+  }, [note]);
 
   const saveFile = useCallback(async (): Promise<boolean> => {
-    if (!currentFile) return false;
-    const ok = FS.writeFile(currentFile, content);
-    if (ok) {
-      diskText.current = content;
-      setIsDirty(false);
-    }
+    const ok = note.save();
+    setIsDirty(note.dirty);
     return ok;
-  }, [currentFile, content]);
+  }, [note]);
 
   const setCurrentDir = useCallback((dir: string) => {
     setCurrentDirState(dir);
@@ -382,10 +556,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         applyPathMoves,
         setContent,
         saveFile,
+        flushFile,
         files,
         currentDir,
         setCurrentDir,
         refreshFiles,
+        syncGit,
+        syncWebDav,
+        requestWebDavSync,
         setupComplete,
         completeSetup,
         isLoading,

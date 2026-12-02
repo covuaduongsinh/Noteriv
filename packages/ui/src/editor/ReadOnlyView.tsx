@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -14,32 +14,42 @@ import {
   renderAllLines,
   mathExtension,
 } from "../markdown";
+import { notePathSetting } from "../markdown/note-path";
 import { linkClickHandler } from "./link-click";
+import { folding } from "./editor-extensions";
 
 export interface ReadOnlyViewProps {
   content: string;
   onChange?: (content: string) => void;
+  /** Called with the view once it exists, so the page can scroll it to a link target. */
+  onViewReady?: (view: EditorView) => void;
+  /** The full path of the note being shown: a link in it can be a path from its folder. */
+  notePath?: string;
   className?: string;
   /** Fires when a `[[wiki-link]]` is clicked; the app opens (or creates) the note it names. */
   onWikilinkOpen?: (target: string) => void;
 }
 
-export default function ReadOnlyView({ content, onChange, className = "", onWikilinkOpen }: ReadOnlyViewProps) {
+export default function ReadOnlyView({ content, onChange, onViewReady, notePath, className = "", onWikilinkOpen }: ReadOnlyViewProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onWikilinkOpenRef = useRef(onWikilinkOpen);
   onWikilinkOpenRef.current = onWikilinkOpen;
+  const [noteSetting] = useState(() => notePathSetting(notePath));
 
   const createEditor = useCallback(() => {
     if (!editorRef.current) return;
     if (viewRef.current) viewRef.current.destroy();
 
     const extensions = [
+      noteSetting.extension,
       markdown({ base: markdownLanguage, codeLanguages: languages }),
+      folding(),
       syntaxHighlighting(mdHighlightStyle),
       editorTheme,
+      EditorView.editorAttributes.of({ class: "cm-prose" }),
       markdownRenderTheme,
       liveMarkdownPlugin,
       mathExtension(),
@@ -52,6 +62,11 @@ export default function ReadOnlyView({ content, onChange, className = "", onWiki
         ".cm-cursor": { display: "none !important" },
         ".cm-activeLine": { background: "transparent !important" },
         ".cm-content": { cursor: "text" },
+        // Comments are for the writer; a reader does not see them.
+        ".md-comment": { display: "none" },
+        ".md-comment-line": { display: "none" },
+        // Properties are shown as values above the note, not as YAML in it.
+        ".md-frontmatter-line": { display: "none" },
       }),
     ];
 
@@ -72,6 +87,7 @@ export default function ReadOnlyView({ content, onChange, className = "", onWiki
     const state = EditorState.create({ doc: content, extensions });
 
     viewRef.current = new EditorView({ state, parent: editorRef.current });
+    onViewReady?.(viewRef.current);
   }, []);
 
   useEffect(() => {
@@ -87,5 +103,12 @@ export default function ReadOnlyView({ content, onChange, className = "", onWiki
     }
   }, [content]);
 
-  return <div ref={editorRef} className={`h-full overflow-hidden ${className}`} />;
+  // The same view shows whichever note's tab is in front.
+  useEffect(() => {
+    if (viewRef.current) noteSetting.set(viewRef.current, notePath);
+  }, [noteSetting, notePath]);
+
+  return (
+    <div ref={editorRef} data-note-path={notePath} className={`h-full overflow-hidden ${className}`} />
+  );
 }

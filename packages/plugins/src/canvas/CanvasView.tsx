@@ -24,9 +24,14 @@ import {
   serializeCanvas,
   parseCanvas,
   getAnchorPoint,
+  edgeSides,
   generateId,
   recalcEdgeSides,
   STICKY_COLORS,
+  CANVAS_COLORS,
+  canvasColorCss,
+  canvasColorName,
+  stickyBackground,
 } from "@noteriv/core/canvas-utils";
 import { splitFrontmatter } from "@noteriv/core/frontmatter-utils";
 import type { CanvasLabels, CanvasServices } from "./services";
@@ -86,20 +91,22 @@ function EdgeLine({ edge, nodes, selected, onClick }: { edge: CanvasEdge; nodes:
   const toNode = nodes.find((n) => n.id === edge.toNode);
   if (!fromNode || !toNode) return null;
 
-  const from = getAnchorPoint(fromNode, edge.fromSide);
-  const to = getAnchorPoint(toNode, edge.toSide);
+  // A JSON Canvas file may leave the sides out: they are then chosen from where the two cards are.
+  const sides = edgeSides(edge, fromNode, toNode);
+  const from = getAnchorPoint(fromNode, sides.from);
+  const to = getAnchorPoint(toNode, sides.to);
 
   const sideOffset = 60;
   const cp1 = { ...from };
   const cp2 = { ...to };
-  if (edge.fromSide === "right") cp1.x += sideOffset;
-  else if (edge.fromSide === "left") cp1.x -= sideOffset;
-  else if (edge.fromSide === "bottom") cp1.y += sideOffset;
+  if (sides.from === "right") cp1.x += sideOffset;
+  else if (sides.from === "left") cp1.x -= sideOffset;
+  else if (sides.from === "bottom") cp1.y += sideOffset;
   else cp1.y -= sideOffset;
 
-  if (edge.toSide === "right") cp2.x += sideOffset;
-  else if (edge.toSide === "left") cp2.x -= sideOffset;
-  else if (edge.toSide === "bottom") cp2.y += sideOffset;
+  if (sides.to === "right") cp2.x += sideOffset;
+  else if (sides.to === "left") cp2.x -= sideOffset;
+  else if (sides.to === "bottom") cp2.y += sideOffset;
   else cp2.y -= sideOffset;
 
   const d = `M${from.x},${from.y} C${cp1.x},${cp1.y} ${cp2.x},${cp2.y} ${to.x},${to.y}`;
@@ -109,7 +116,7 @@ function EdgeLine({ edge, nodes, selected, onClick }: { edge: CanvasEdge; nodes:
   return (
     <g>
       <path d={d} fill="none" stroke="transparent" strokeWidth={14} style={{ pointerEvents: "stroke", cursor: "pointer" }} onClick={(e) => onClick(edge.id, e)} />
-      <path d={d} className={`canvas-edge-line${selected ? " selected" : ""}`} markerEnd="url(#canvas-arrowhead)" style={edge.color ? { stroke: edge.color } : undefined} />
+      <path d={d} className={`canvas-edge-line${selected ? " selected" : ""}`} markerEnd="url(#canvas-arrowhead)" style={edge.color ? { stroke: canvasColorCss(edge.color) } : undefined} />
       {edge.label && <text x={midX} y={midY - 8} className="canvas-edge-label">{edge.label}</text>}
     </g>
   );
@@ -132,7 +139,7 @@ function TextNodeView({ node, selected, editing, onPointerDown, onDoubleClick, o
   }, [editing]);
 
   return (
-    <div className={`canvas-node canvas-node-text${selected ? " selected" : ""}`} data-color={node.color || undefined}
+    <div className={`canvas-node canvas-node-text${selected ? " selected" : ""}`} data-color={canvasColorName(node.color) ?? (node.color || undefined)}
       style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
       onPointerDown={(e) => onPointerDown(node.id, e)} onDoubleClick={() => onDoubleClick(node.id)} onContextMenu={(e) => onContextMenu(node.id, e)}>
       <div className="canvas-node-body">
@@ -166,7 +173,7 @@ function FileNodeView({ node, selected, preview, noteName, onPointerDown, onDoub
   onContextMenu: (id: string, e: React.MouseEvent) => void;
 }) {
   return (
-    <div className={`canvas-node canvas-node-file${selected ? " selected" : ""}`} data-color={node.color || undefined}
+    <div className={`canvas-node canvas-node-file${selected ? " selected" : ""}`} data-color={canvasColorName(node.color) ?? (node.color || undefined)}
       style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
       onPointerDown={(e) => onPointerDown(node.id, e)} onDoubleClick={() => onDoubleClick(node.id)} onContextMenu={(e) => onContextMenu(node.id, e)}>
       <div className="canvas-node-header">
@@ -207,7 +214,7 @@ function GroupNodeView({ node, selected, editingLabel, defaultLabel, onPointerDo
   }, [editingLabel]);
 
   return (
-    <div className={`canvas-node canvas-node-group${selected ? " selected" : ""}`} data-color={node.color || undefined}
+    <div className={`canvas-node canvas-node-group${selected ? " selected" : ""}`} data-color={canvasColorName(node.color) ?? (node.color || undefined)}
       style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
       onPointerDown={(e) => onPointerDown(node.id, e)} onDoubleClick={() => onDoubleClick(node.id)} onContextMenu={(e) => onContextMenu(node.id, e)}>
       <div className="canvas-group-label">
@@ -245,7 +252,7 @@ function StickyNoteView({ node, selected, editing, onPointerDown, onDoubleClick,
 
   return (
     <div className={`canvas-node canvas-node-sticky${selected ? " selected" : ""}`} data-sticky-color={node.color || "yellow"}
-      style={{ left: node.x, top: node.y, width: node.width, height: node.height, transform: `rotate(${rotation}deg)`, background: STICKY_COLORS[node.color || "yellow"] || "#f9e2af" }}
+      style={{ left: node.x, top: node.y, width: node.width, height: node.height, transform: `rotate(${rotation}deg)`, background: stickyBackground(node.color) }}
       onPointerDown={(e) => onPointerDown(node.id, e)} onDoubleClick={() => onDoubleClick(node.id)} onContextMenu={(e) => onContextMenu(node.id, e)}>
       <div className="canvas-sticky-body">
         {editing ? (
@@ -277,12 +284,12 @@ function ImageNodeView({ node, services, selected, onPointerDown, onDoubleClick,
   onResizePointerDown: (nodeId: string, corner: string, e: React.PointerEvent) => void;
   onContextMenu: (id: string, e: React.MouseEvent) => void;
 }) {
-  // node.imagePath: a link target from `vault.saveAttachment`/`listAttachments`, or an older form (web attachment id,
+  // node.file: a link target from `vault.saveAttachment`/`listAttachments`, or an older form (web attachment id,
   // desktop absolute path) the host still resolves.
-  const src = useImageUrl(services, node.imagePath);
+  const src = useImageUrl(services, node.file);
 
   return (
-    <div className={`canvas-node canvas-node-image${selected ? " selected" : ""}`} data-color={node.color || undefined}
+    <div className={`canvas-node canvas-node-image${selected ? " selected" : ""}`} data-color={canvasColorName(node.color) ?? (node.color || undefined)}
       style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
       onPointerDown={(e) => onPointerDown(node.id, e)} onDoubleClick={() => onDoubleClick(node.id)} onContextMenu={(e) => onContextMenu(node.id, e)}>
       {src ? (
@@ -471,7 +478,7 @@ function CanvasContextMenu({ x, y, nodeId, nodeType, nodeColor, labels, onDelete
               <div style={{ padding: "4px 10px", fontSize: 11, color: "var(--text-muted)" }}>{labels.color}</div>
               <div className="canvas-context-submenu">
                 {NODE_COLORS.map((c) => (
-                  <div key={c || "none"} className={`canvas-color-dot${nodeColor === c ? " active" : ""}`}
+                  <div key={c || "none"} className={`canvas-color-dot${(canvasColorName(nodeColor) ?? nodeColor ?? "") === c ? " active" : ""}`}
                     style={{ background: c ? ({ red: "#e55", orange: "#e93", yellow: "#ec5", green: "#5b5", blue: "#58c", purple: "#a6e" } as Record<string, string>)[c] : "var(--bg-hover)" }}
                     onClick={() => onColorChange(c)} />
                 ))}
@@ -593,9 +600,9 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
   // ─── Load file-node previews ───
   useEffect(() => {
     async function loadPreviews() {
-      const fileNodes = canvasData.nodes.filter((n) => n.type === "file" && n.filePath);
+      const fileNodes = canvasData.nodes.filter((n) => n.type === "file" && n.file);
       for (const node of fileNodes) {
-        const ref = node.filePath!;
+        const ref = node.file!;
         if (filePreviews[ref] !== undefined) continue;
         const note = await services.note(ref).catch(() => null);
         setFilePreviews((prev) => ({ ...prev, [ref]: note ? note.content.slice(0, 300) : labels.noteNotFound }));
@@ -859,9 +866,9 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
 
     if (node.type === "text" || node.type === "group" || node.type === "sticky") {
       setEditingNodeId(nodeId);
-    } else if (node.type === "file" && node.filePath) {
+    } else if (node.type === "file" && node.file) {
       flush();
-      services.openNote(node.filePath);
+      services.openNote(node.file);
     } else if (node.type === "image") {
       const cx = (-panX + viewportSize.w / 2) / zoom;
       const cy = (-panY + viewportSize.h / 2) / zoom;
@@ -949,7 +956,9 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
 
   const changeSelectedColor = useCallback((color: string) => {
     if (contextMenu?.nodeId) {
-      updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === contextMenu.nodeId ? { ...n, color: color || undefined } : n)) }));
+      // The menu offers colours by name; a JSON Canvas file numbers them ("red" is preset "1").
+      const preset = CANVAS_COLORS.find((c) => c.name === color)?.preset ?? color;
+      updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === contextMenu.nodeId ? { ...n, color: preset || undefined } : n)) }));
     }
     setContextMenu(null);
   }, [contextMenu, updateCanvas]);
@@ -1026,7 +1035,7 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
   const handleImagePickerSelect = useCallback((target: string) => {
     if (!imagePicker) return;
     if (imagePicker.replacingNodeId) {
-      updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === imagePicker.replacingNodeId ? { ...n, imagePath: target } : n)) }));
+      updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === imagePicker.replacingNodeId ? { ...n, file: target } : n)) }));
     } else {
       const node = createImageNode(imagePicker.atX - 150, imagePicker.atY - 120, target);
       updateCanvas((prev) => ({ ...prev, nodes: [...prev.nodes, node] }));
@@ -1164,8 +1173,8 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
                 onTextBlur={handleEditBlur} onAnchorPointerDown={handleAnchorPointerDown} onResizePointerDown={handleResizePointerDown} onContextMenu={handleNodeContextMenu} />;
             }
             if (node.type === "file") {
-              return <FileNodeView key={node.id} node={node} selected={isSelected} preview={node.filePath ? filePreviews[node.filePath] || "" : ""}
-                noteName={node.filePath ? noteNames[node.filePath] || "" : ""}
+              return <FileNodeView key={node.id} node={node} selected={isSelected} preview={node.file ? filePreviews[node.file] || "" : ""}
+                noteName={node.file ? noteNames[node.file] || "" : ""}
                 onPointerDown={handleNodePointerDown} onDoubleClick={handleNodeDoubleClick}
                 onAnchorPointerDown={handleAnchorPointerDown} onResizePointerDown={handleResizePointerDown} onContextMenu={handleNodeContextMenu} />;
             }

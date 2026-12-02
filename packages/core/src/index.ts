@@ -37,3 +37,8 @@ export * from "./ai-vfs-tools";
 export * from "./ai-context-builder";
 export * from "./ai-git-safety-net";
 export * from "./vault-graph-insights";
+export * from "./comments";
+export * from "./embed-utils";
+export * from "./vault-paths";
+export * from "./frontmatter-block";
+export * from "./link-resolve";

@@ -66,13 +66,29 @@ Blockquotes are rendered with a left border and indented text. Nested blockquote
 
 Footnote references (`[^1]`) appear as superscript numbers that link to footnote definitions at the bottom of the document. Clicking a footnote reference scrolls to its definition, and the definition includes a back-link to return to the reference point.
 
+An inline footnote, written as `^[text]`, is shown where it is written, small and raised, in square brackets. See [Footnotes](../features/footnotes.md).
+
 ### Embedded Content
 
 If you use Noteriv's embed syntax (`![[note]]`), the embedded note's content is rendered inline within the parent document, visually distinguished with a border and background.
 
+Sound and video files embedded with `![[file.mp3]]` or `![[clip.mp4]]` get a player, and an embedded PDF is a card that opens the file. See [Embedding](../features/wiki-links.md#embedding-with).
+
+### Comments
+
+Comments, written as `%%text%%` or as a block between two `%%` lines, are hidden in view mode. See [Comments](./comments.md).
+
+### Search Results
+
+A fenced code block with the language `query` shows the results of that search. See [Search Results in a Note](../features/search.md#search-results-in-a-note).
+
+### Folding
+
+A heading or a list item with something under it shows an arrow to its left while the pointer is on the line. Click the arrow to fold or unfold it. See [Folding](./folding.md).
+
 ### Frontmatter
 
-YAML frontmatter blocks are hidden in view mode by default. The metadata they contain (title, tags, date, etc.) is not displayed in the rendered output. If you want to see frontmatter, switch to source mode.
+The YAML frontmatter block is hidden in view mode. The properties it holds are shown above the note in the [properties editor](../features/properties.md), where you can read and change them. To see the YAML itself, switch to source mode.
 
 ## Interactive Elements
 
@@ -123,5 +139,5 @@ The mode is remembered for the note while its tab stays open.
 | Editing | Not available | Full editing |
 | Rendering | Entire document | Non-cursor lines only |
 | Interactive checkboxes | Yes | Yes |
-| Frontmatter | Hidden | Visible on cursor line |
+| Frontmatter | YAML hidden; properties editor above the note | YAML folded; properties editor above the note |
 | Best for | Reading, reviewing | Writing, composing |

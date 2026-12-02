@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { extractOutline } from "@noteriv/core/outline-utils";
+import { frontmatterLineCount } from "../markdown/frontmatter-lines";
 import { t } from "../i18n";
 import { useLocale } from "../i18n/react";
 
@@ -13,7 +14,11 @@ interface OutlinePanelProps {
 
 export default function OutlinePanel({ content, onHeadingClick, onClose }: OutlinePanelProps) {
   useLocale();
-  const headings = useMemo(() => extractOutline(content), [content]);
+  // The properties block is YAML: a "# comment" in it is not a heading.
+  const headings = useMemo(() => {
+    const propertiesLines = frontmatterLineCount(content);
+    return extractOutline(content).filter((h) => h.line > propertiesLines);
+  }, [content]);
 
   const minLevel = headings.length > 0 ? Math.min(...headings.map((h) => h.level)) : 1;
 

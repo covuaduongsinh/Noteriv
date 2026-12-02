@@ -84,6 +84,25 @@ describe("inline renderers", () => {
     expect(pic[0].html).toContain("<img");
   });
 
+  it("comments: %%text%% is dimmed, but not inside inline code", () => {
+    const r = find("inline-comment", "a %%note to self%% b `%%code%%`");
+    expect(r).toHaveLength(1);
+    expect(r[0].html).toBe('<span class="md-comment">%%note to self%%</span>');
+  });
+
+  it("inline footnotes: ^[text] is shown in place", () => {
+    const r = find("inline-footnote", "fact^[a <source>] here");
+    expect(r).toHaveLength(1);
+    expect(r[0].html).toBe('<sup class="md-footnote-inline">a &lt;source&gt;</sup>');
+  });
+
+  it("links: a web address keeps its href, a vault path is carried in data-vault-link", () => {
+    expect(find("links", "[site](https://example.com/a)")[0].html).toContain('<a href="https://example.com/a" class="md-link">');
+    const note = find("links", '[plan](Projects/Plan.md#Scope "Title")')[0].html;
+    expect(note).toContain('data-vault-link="Projects/Plan.md#Scope &quot;Title&quot;"');
+    expect(note).not.toContain("href=");
+  });
+
   it("highlight: ==text==", () => {
     const r = find("inline-highlight", "a ==mark== b");
     expect(r).toHaveLength(1);

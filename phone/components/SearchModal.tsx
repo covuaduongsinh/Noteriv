@@ -11,6 +11,7 @@ import {
   Keyboard,
   Platform,
   KeyboardAvoidingView,
+  type TextInputInstance,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
@@ -83,7 +84,7 @@ export default function SearchModal({
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [filesLoaded, setFilesLoaded] = useState(false);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Load all files when modal opens
@@ -354,7 +355,7 @@ export default function SearchModal({
                 <Text style={[styles.resultCount, { color: colors.textMuted }]}>
                   {t('phone.searchModal.resultsFound', { count: searchResults.length })}
                 </Text>
-              ) : null
+              ) : undefined
             }
           />
         )}

@@ -126,6 +126,16 @@ KaTeX supports a wide range of LaTeX commands including fractions (`\frac`), int
 [Markdown Guide](https://www.markdownguide.org)
 ```
 
+### Markdown Links to Notes
+
+```markdown
+[the plan](Projects/Plan.md)
+[its scope](Projects/Plan.md#Scope)
+[a neighbour](./Other.md)
+```
+
+In the desktop app (after 2.4.13), a markdown link whose address is a path opens that note or file. The path is looked for from the top of the vault and then from the folder of the note the link is in; `./` and `../` start at the note's folder, and `/` at the top of the vault. See [Markdown Links](/features/wiki-links#markdown-links).
+
 ### Wiki-Links
 
 ```markdown
@@ -148,7 +158,24 @@ The display text is shown in the preview, but the link points to `actual-note-na
 ![[embedded-note]]
 ```
 
-Embeds inline the full content of another note at the embed location. In preview mode, the embedded note's content is rendered as if it were part of the current note.
+An embed on a line of its own shows the other note's content in a box at that place. You can also embed one section, one block, or an image: see [Wiki-links](/features/wiki-links).
+
+```markdown
+![[interview.mp3]]
+![[demo.mp4]]
+![[paper.pdf#page=3]]
+```
+
+In the desktop app, a sound or video file is shown as a player, and a PDF is shown as a card that opens the file, at the page given. See [Embedding](/features/wiki-links#embedding-with).
+
+### Links to Files
+
+```markdown
+[[paper.pdf]]
+[[paper.pdf#page=3]]
+```
+
+In the desktop app, a wiki-link with a file ending opens that file. For a PDF, `#page=` and a number opens it at that page. See [Links to Other Files](/features/wiki-links#links-to-other-files).
 
 ---
 
@@ -248,7 +275,7 @@ See [Callouts](./callouts.md) for all 14 types with their icons and colors.
 > This content is visible but can be collapsed.
 ```
 
-Use `-` after the type for initially collapsed, `+` for initially expanded.
+Use `-` after the type for initially collapsed, `+` for initially expanded. The arrow in the callout's header folds and opens it (after 3.0.0). See [Collapsible Callouts](./callouts.md#collapsible-callouts).
 
 ---
 
@@ -471,6 +498,41 @@ Another statement with a reference.[^note]
 ```
 
 Footnote references are rendered as superscript numbers that link to the footnote definition at the bottom of the note. Footnote IDs can be numbers or text.
+
+### Inline Footnotes
+
+```markdown
+The meeting moved to Friday.^[Sam asked for the extra day.]
+```
+
+An inline footnote is written in place, between `^[` and `]`, with no separate definition. In the desktop app it is shown where it is written, small and raised. It has to fit on one line. See [Footnotes](/features/footnotes).
+
+---
+
+## Comments
+
+```markdown
+This sentence is shown. %%This comment is not.%%
+
+%%
+A comment can also be a block
+of several lines.
+%%
+```
+
+Text between `%%` marks is a comment. In the desktop app it is dimmed in live mode, hidden in view mode, and left out of published pages and PDFs. A block comment starts and ends with a line that holds only `%%`. See [Comments](/editor/comments).
+
+---
+
+## Search Queries
+
+````markdown
+```query
+tag:#work task-todo:call
+```
+````
+
+In the desktop app, a code block with the language `query` runs its text as a vault search and shows the matching notes and lines in place. See [Search Results in a Note](/features/search#search-results-in-a-note) for what it shows and [Search Queries](/features/search#search-queries) for the query language.
 
 ---
 

@@ -10,8 +10,11 @@
  * browser cannot load directly; the web app leaves it unset (its images are URLs).
  */
 export interface LocalImageLoader {
-  /** Absolute path for a relative `src`, or null when the source is not a local file. */
-  resolve(src: string): string | null;
+  /**
+   * Absolute path for a relative `src`, or null when the source is not a local file. `notePath` is the full path of
+   * the note the source is written in, when the editor knows it: a source can be a path from that note's folder.
+   */
+  resolve(src: string, notePath?: string): string | null;
   /** File contents as base64, or null when unreadable. */
   load(absolutePath: string): Promise<string | null>;
 }

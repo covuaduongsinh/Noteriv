@@ -5,9 +5,9 @@ import { CorePluginsProvider } from '@/context/CorePluginsContext';
 import { useT } from '@/lib/i18n';
 import { ThemeDefinition } from '@/constants/theme';
 import { loadCustomThemes } from '@/lib/community';
-import { DarkTheme, DefaultTheme, ThemeProvider as NavigationThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 
@@ -26,6 +26,26 @@ function AppThemeWrapper({ children }: { children: React.ReactNode }) {
       {children}
     </ThemeProvider>
   );
+}
+
+/**
+ * Writes the open note when the app leaves the foreground. Android may close
+ * an app in the background without a word, and the unsaved text with it.
+ *
+ * A vault that syncs over WebDAV is also synced at that moment, so what was
+ * just written leaves the phone if the system gives it the time, and again
+ * when the app comes back, so what other devices did meanwhile arrives.
+ */
+function SaveOnBackground() {
+  const { flushFile, requestWebDavSync } = useApp();
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') flushFile();
+      requestWebDavSync();
+    });
+    return () => subscription.remove();
+  }, [flushFile, requestWebDavSync]);
+  return null;
 }
 
 function ThemedNavigation() {
@@ -225,6 +245,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <AppProvider>
+        <SaveOnBackground />
         <CorePluginsProvider>
           <AppThemeWrapper>
             <ThemedNavigation />

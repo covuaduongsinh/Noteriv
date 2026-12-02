@@ -75,3 +75,6 @@ web/server/.sentry-outbox/
 # machine-specific vault key generated on first dev run (lib/credentials-vault.ts)
 .secret_key
 web/server/.secret_key
+
+# docs site (VitePress)
+docs/.vitepress/cache/

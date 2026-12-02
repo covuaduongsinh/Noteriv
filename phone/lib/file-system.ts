@@ -37,7 +37,7 @@ export function writeFile(filePath: string, content: string): boolean {
     if (!parentDir.exists) {
       parentDir.create({ intermediates: true });
     }
-    file.write(content);
+    file.writeSync(content);
     return true;
   } catch {
     return false;
@@ -100,10 +100,10 @@ export function movePath(oldPath: string, newPath: string): boolean {
     const pathInfo = Paths.info(oldPath);
     if (pathInfo.isDirectory) {
       const dir = new Directory(oldPath);
-      dir.move(new Directory(newPath));
+      dir.moveSync(new Directory(newPath));
     } else {
       const file = new File(oldPath);
-      file.move(new File(newPath));
+      file.moveSync(new File(newPath));
     }
     return true;
   } catch {
@@ -218,6 +218,78 @@ export function fileMissing(path: string): boolean {
   }
 }
 
+// ============================================================
+// What WebDAV sync needs. Unlike the helpers above, these never hide a
+// failure: sync has to know when a folder could not be read or a file could
+// not be written, or a note that is merely unreadable would look deleted.
+// ============================================================
+
+export interface DirItem {
+  /** The item's own name, decoded. */
+  name: string;
+  uri: string;
+  isDirectory: boolean;
+}
+
+/**
+ * Everything in a folder, hidden names included. Throws when the system says
+ * the folder cannot be read. Android does not always say so: a folder it
+ * fails to read can come back empty. Sync therefore never takes a vault
+ * that lists as entirely empty for one whose notes were deleted.
+ */
+export function listDir(dirUri: string): DirItem[] {
+  return new Directory(dirUri).list().map((item) => {
+    const last = item.uri.replace(/\/+$/, '').split('/').pop() ?? '';
+    let name = last;
+    try {
+      name = decodeURIComponent(last);
+    } catch {}
+    return { name, uri: item.uri, isDirectory: item instanceof Directory };
+  });
+}
+
+export function dirExists(dirUri: string): boolean {
+  try {
+    return new Directory(dirUri).exists;
+  } catch {
+    return false;
+  }
+}
+
+/** A file's modification time and size, or null when there is no file there. */
+export function statFile(fileUri: string): { mtimeMs: number; size: number } | null {
+  const info = new File(fileUri).info();
+  if (!info.exists) return null;
+  return { mtimeMs: Math.round(info.modificationTime ?? 0), size: info.size ?? 0 };
+}
+
+export async function readBytes(fileUri: string): Promise<Uint8Array> {
+  return new File(fileUri).bytes();
+}
+
+/** Write a file, creating the folders above it. Throws when it cannot be written. */
+export function writeBytes(fileUri: string, bytes: Uint8Array): void {
+  const file = new File(fileUri);
+  const parent = file.parentDirectory;
+  if (!parent.exists) parent.create({ intermediates: true, idempotent: true });
+  file.writeSync(bytes);
+}
+
+/** Put one file in the place of another, in one step. Throws when it cannot. */
+export function replaceFile(fromUri: string, toUri: string): void {
+  new File(fromUri).moveSync(new File(toUri), { overwrite: true });
+}
+
+/** A fingerprint of a file's content (SHA-256, as hex). */
+export async function fileDigest(fileUri: string): Promise<string> {
+  return (await new File(fileUri).digest('SHA-256')).toLowerCase();
+}
+
+/** Where the app keeps its record of a vault's last WebDAV sync: outside every vault, so it is never synced itself. */
+export function syncRecordUri(vaultId: string): string {
+  return new File(Paths.document, 'sync-records', `webdav-${vaultId}.json`).uri;
+}
+
 export function fileExists(path: string): boolean {
   try {
     const info = Paths.info(path);
@@ -236,7 +308,7 @@ export function trashFile(filePath: string, vaultPath: string): boolean {
     // Avoid name collisions by prefixing timestamp
     const base = vaultPath.replace(/\/$/, '') + '/.trash/';
     const destName = Date.now() + '_' + file.name;
-    file.move(new File(base + destName));
+    file.moveSync(new File(base + destName));
     return true;
   } catch {
     return false;
@@ -264,7 +336,7 @@ export function restoreFromTrash(trashedPath: string, vaultPath: string): boolea
     if (!file.exists) return false;
     // Strip timestamp prefix (e.g. 1234567890_note.md -> note.md)
     const originalName = file.name.replace(/^\d+_/, '');
-    file.move(new File(vaultPath.replace(/\/$/, '') + '/' + originalName));
+    file.moveSync(new File(vaultPath.replace(/\/$/, '') + '/' + originalName));
     return true;
   } catch {
     return false;

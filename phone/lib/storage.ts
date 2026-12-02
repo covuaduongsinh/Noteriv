@@ -9,10 +9,12 @@ const KEYS = {
   WORKSPACE: (vaultId: string) => `noteriv:workspace:${vaultId}`,
   GITHUB_TOKEN: (vaultId: string) => `noteriv:ghToken:${vaultId}`,
   GIT_TOKEN: (vaultId: string) => `noteriv:gitToken:${vaultId}`,
+  WEBDAV_PASSWORD: (vaultId: string) => `noteriv:webdavPassword:${vaultId}`,
 };
 
+/** Secrets (Git tokens, WebDAV passwords) live in the system keystore, not in AsyncStorage. */
 function isSecureKey(key: string): boolean {
-  return key.startsWith('noteriv:ghToken:') || key.startsWith('noteriv:gitToken:');
+  return key.startsWith('noteriv:ghToken:') || key.startsWith('noteriv:gitToken:') || key.startsWith('noteriv:webdavPassword:');
 }
 
 function toSecureKey(key: string): string {

@@ -11,6 +11,7 @@ export { imageRenderer } from "./images";
 export { linkRenderer } from "./links";
 export { autolinkRenderer } from "./autolinks";
 export { wikilinkRenderer, embedRenderer } from "./wikilinks";
+export { commentRenderer, inlineFootnoteRenderer, findInlineComments, isCommentFence } from "./comments";
 export { highlightRenderer, superscriptRenderer, subscriptRenderer } from "./highlight";
 export { inlineMathRenderer, MathBlockTracker } from "./math";
 export { tagRenderer } from "./tags";
@@ -39,6 +40,7 @@ import { tagRenderer } from "./tags";
 import { inlineHtmlRenderer } from "./html";
 import { inlineRenderers } from "./inline";
 import { noteEmbedRenderer, blockIdRenderer } from "./note-embed";
+import { commentRenderer, inlineFootnoteRenderer } from "./comments";
 
 /**
  * Register all built-in renderers.
@@ -60,7 +62,9 @@ export function registerBuiltinRenderers() {
   registerBlockRenderer(noteEmbedRenderer);
 
   // Inline renderers — sorted by priority
+  registerInlineRenderer(commentRenderer);        // 1
   registerInlineRenderer(inlineHtmlRenderer);     // 3
+  registerInlineRenderer(inlineFootnoteRenderer); // 4
   registerInlineRenderer(footnoteRefRenderer);    // 5
   registerInlineRenderer(embedRenderer);          // 7
   registerInlineRenderer(wikilinkRenderer);       // 8
