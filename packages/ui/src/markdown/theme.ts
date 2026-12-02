@@ -4,6 +4,18 @@ import { tags } from "@lezer/highlight";
 
 /** Theme for rendered markdown elements (non-cursor lines). */
 export const markdownRenderTheme = EditorView.baseTheme({
+  // CodeMirror wraps every rendered widget in two zero-width `cm-widgetBuffer`
+  // images. WebKitGTK's accessibility code counts each one as a character when
+  // it locates the caret, but leaves them out of the editor's accessible text,
+  // so each widget before the caret pushes the caret index 2 past the text.
+  // Typing a non-ASCII character near the end of a note then makes
+  // AccessibilityObjectAtspi::textInserted read past its offset table and
+  // abort the web process, which leaves the window frozen (issue #39). WebKit's
+  // text iterator skips invisible replaced elements, so hiding the buffers
+  // keeps the two counts in step. They are already invisible and keep their
+  // layout box, which CodeMirror measures for caret placement.
+  "& .cm-widgetBuffer": { visibility: "hidden" },
+
   // Headings
   ".md-h1": { fontSize: "2em", fontWeight: "700", color: "var(--accent)", lineHeight: "1.3", padding: "0.3em 0" },
   ".md-h2": { fontSize: "1.5em", fontWeight: "600", color: "var(--mauve)", lineHeight: "1.3", padding: "0.2em 0" },
@@ -21,7 +33,7 @@ export const markdownRenderTheme = EditorView.baseTheme({
     background: "var(--bg-tertiary)",
     padding: "0.15em 0.4em",
     borderRadius: "4px",
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
     fontSize: "0.9em",
     color: "var(--mauve)",
   },
@@ -97,7 +109,7 @@ export const markdownRenderTheme = EditorView.baseTheme({
   },
   ".md-code-block-line": {
     background: "color-mix(in srgb, var(--bg-secondary) 60%, transparent)",
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
     fontSize: "0.9em",
   },
 
@@ -120,7 +132,7 @@ export const markdownRenderTheme = EditorView.baseTheme({
   },
   "& .md-codeblock-lang": {
     color: "var(--text-muted)",
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
     fontSize: "11px",
     textTransform: "uppercase" as const,
     letterSpacing: "0.04em",
@@ -136,7 +148,7 @@ export const markdownRenderTheme = EditorView.baseTheme({
     cursor: "pointer",
     padding: "2px 8px",
     fontSize: "11px",
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
     transition: "all 0.15s ease",
   },
   "& .md-codeblock-copy:hover": {
@@ -147,6 +159,11 @@ export const markdownRenderTheme = EditorView.baseTheme({
   "& .md-codeblock-copy.copied": {
     color: "var(--green)",
     borderColor: "color-mix(in srgb, var(--green) 40%, transparent)",
+  },
+  // A code block that is being edited shows its lines as they are, in the code font.
+  ".md-codeblock-raw": {
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
+    fontSize: "0.9em",
   },
   ".md-codeblock-hidden": {
     fontSize: "0 !important",
@@ -165,7 +182,7 @@ export const markdownRenderTheme = EditorView.baseTheme({
     overflow: "auto",
   },
   "& .md-codeblock-code": {
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
     fontSize: "13px",
     lineHeight: "1.35",
     color: "var(--text-primary)",
@@ -189,7 +206,7 @@ export const markdownRenderTheme = EditorView.baseTheme({
     border: "1px solid color-mix(in srgb, var(--red) 40%, transparent)",
     background: "color-mix(in srgb, var(--red) 8%, transparent)",
     color: "var(--red)",
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
     fontSize: "12px",
   },
 
@@ -261,6 +278,38 @@ export const markdownRenderTheme = EditorView.baseTheme({
     color: "var(--text-primary)",
     fontWeight: "500",
   },
+  // The arrow that folds and opens a callout marked `+` or `-`.
+  "& .md-callout-fold": {
+    marginLeft: "auto",
+    flexShrink: "0",
+    width: "1.5em",
+    height: "1.5em",
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: "4px",
+    cursor: "pointer",
+    color: "var(--text-muted)",
+  },
+  "& .md-callout-fold:hover": {
+    background: "color-mix(in srgb, var(--text-muted) 18%, transparent)",
+    color: "var(--text-primary)",
+  },
+  "& .md-callout-fold::before": {
+    content: '""',
+    width: "0.42em",
+    height: "0.42em",
+    borderRight: "2px solid currentColor",
+    borderBottom: "2px solid currentColor",
+    transform: "translateY(-20%) rotate(45deg)",
+    transition: "transform 0.12s ease",
+  },
+  "& .md-callout-folded .md-callout-fold::before": {
+    transform: "translateX(-20%) rotate(-45deg)",
+  },
+  "& .md-callout-reading .md-callout-header": {
+    cursor: "pointer",
+  },
 
   // Math
   ".md-math-fence": {
@@ -269,12 +318,12 @@ export const markdownRenderTheme = EditorView.baseTheme({
   },
   ".md-math-block-line": {
     background: "color-mix(in srgb, var(--mauve) 4%, transparent)",
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
     fontSize: "0.9em",
     color: "var(--mauve)",
   },
   "& .md-math-inline": {
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
     fontSize: "0.9em",
     color: "var(--mauve)",
     background: "color-mix(in srgb, var(--mauve) 8%, transparent)",
@@ -294,6 +343,38 @@ export const markdownRenderTheme = EditorView.baseTheme({
     color: "var(--accent)",
     fontSize: "0.85em",
   },
+  // Comments: there for the writer, so shown, but out of the way
+  "& .md-comment": {
+    color: "var(--text-muted)",
+    fontStyle: "italic",
+  },
+  "& .md-frontmatter-line": {
+    color: "var(--text-muted)",
+    fontFamily: "var(--font-mono, monospace)",
+    fontSize: "0.85em",
+  },
+  // The markdown highlighter reads YAML as markdown (a "# comment" as a
+  // heading); inside the properties block its styling is switched off.
+  "& .md-frontmatter-line span:not(.cm-foldPlaceholder):not(.cm-fold-arrow)": {
+    color: "inherit !important",
+    fontSize: "inherit !important",
+    fontWeight: "normal !important",
+    fontStyle: "normal !important",
+    fontFamily: "inherit !important",
+    textDecoration: "none !important",
+  },
+  "& .md-comment-line": {
+    color: "var(--text-muted)",
+    fontStyle: "italic",
+  },
+  "& .md-footnote-inline": {
+    color: "var(--text-secondary)",
+    fontSize: "0.78em",
+    verticalAlign: "super",
+    lineHeight: "1",
+  },
+  "& .md-footnote-inline::before": { content: '"["' },
+  "& .md-footnote-inline::after": { content: '"]"' },
   "& .md-footnote-ref": {
     color: "var(--accent)",
     fontWeight: "600",
@@ -415,7 +496,7 @@ export const markdownRenderTheme = EditorView.baseTheme({
     display: "inline-block",
     padding: "0.1em 0.45em",
     fontSize: "0.85em",
-    fontFamily: "'JetBrains Mono', 'Fira Code', monospace",
+    fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)",
     color: "var(--text-primary)",
     background: "var(--bg-tertiary)",
     border: "1px solid var(--border)",
@@ -496,7 +577,7 @@ export const mdHighlightStyle = HighlightStyle.define([
   { tag: tags.strong, color: "var(--text-primary)", fontWeight: "bold" },
   { tag: tags.emphasis, color: "var(--text-primary)", fontStyle: "italic" },
   { tag: tags.strikethrough, textDecoration: "line-through", opacity: "0.6" },
-  { tag: tags.monospace, color: "var(--mauve)", fontFamily: "monospace" },
+  { tag: tags.monospace, color: "var(--mauve)", fontFamily: "var(--editor-font, 'JetBrains Mono', monospace)" },
   { tag: tags.link, color: "var(--accent)" },
   { tag: tags.url, color: "var(--accent)", opacity: "0.7" },
   { tag: tags.quote, color: "var(--text-secondary)" },
@@ -512,8 +593,10 @@ export const editorTheme = EditorView.theme({
     color: "var(--text-primary)",
     fontSize: "var(--editor-font-size, 15px)",
   },
+  // Note text, in the text font where the app sets one (desktop); otherwise in the editor font, as the web
+  // app's font setting expects. Code inside it asks for the code font by name (see above).
   ".cm-scroller": {
-    fontFamily: "var(--editor-font, 'JetBrains Mono', 'Fira Code', monospace)",
+    fontFamily: "var(--text-font, var(--editor-font, 'JetBrains Mono', 'Fira Code', monospace))",
     lineHeight: "var(--editor-line-height, 1.7)",
     padding: "1rem 2rem",
     overflow: "auto",

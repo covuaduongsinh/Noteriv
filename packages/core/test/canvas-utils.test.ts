@@ -43,14 +43,14 @@ describe("node factories", () => {
     expect(createTextNode(5, 6)).toMatchObject({ type: "text", x: 5, y: 6, width: 260, height: 160, text: "" });
     expect(createTextNode(0, 0, "hi").text).toBe("hi");
   });
-  it("file nodes are 260x120 and carry the path", () => {
-    expect(createFileNode(1, 2, "a/b.md")).toMatchObject({ type: "file", width: 260, height: 120, filePath: "a/b.md" });
+  it("file nodes are sized for what they show and carry the path", () => {
+    expect(createFileNode(1, 2, "a/b.md")).toMatchObject({ type: "file", width: 300, height: 220, file: "a/b.md" });
   });
   it("group nodes take their size and label from the caller", () => {
     expect(createGroupNode(1, 2, 300, 200, "Openings")).toMatchObject({ type: "group", width: 300, height: 200, label: "Openings" });
   });
   it("image nodes are 300x240", () => {
-    expect(createImageNode(0, 0, "pic.png")).toMatchObject({ type: "image", width: 300, height: 240, imagePath: "pic.png" });
+    expect(createImageNode(0, 0, "pic.png")).toMatchObject({ type: "image", width: 300, height: 240, file: "pic.png" });
   });
   it("sticky notes are 200x200, yellow by default, with a rotation of at most 2 degrees either way", () => {
     const rnd = vi.spyOn(Math, "random");
@@ -125,6 +125,7 @@ describe("serialize / parse", () => {
     expect(parseCanvas("nope")).toEqual({ nodes: [], edges: [] });
     expect(parseCanvas("{}")).toEqual({ nodes: [], edges: [] });
     expect(parseCanvas('{"nodes":"x","edges":5}')).toEqual({ nodes: [], edges: [] });
-    expect(parseCanvas('{"nodes":[{"id":"a"}]}').nodes).toEqual([{ id: "a" }]);
+    // A card of no known kind keeps its id and place as an "unknown" card, so saving does not lose it.
+    expect(parseCanvas('{"nodes":[{"id":"a"}]}').nodes).toMatchObject([{ id: "a", type: "unknown" }]);
   });
 });

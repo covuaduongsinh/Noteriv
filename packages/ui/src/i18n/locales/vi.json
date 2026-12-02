@@ -1,5 +1,6 @@
 {
   "editor": {
+    "wikilinkAliasOf": "tên khác của {note}",
     "toolbar": {
       "label": "Thanh định dạng",
       "bold": "In đậm",
@@ -69,11 +70,15 @@
   "panels": {
     "quickOpen": {
       "placeholder": "Gõ để tìm note...",
-      "empty": "Không tìm thấy note nào"
+      "empty": "Không tìm thấy note nào",
+      "alsoCalled": "còn gọi là {alias}"
     },
     "commandPalette": {
       "placeholder": "Gõ để tìm lệnh…",
       "recent": "Gần đây",
+      "pinned": "Đã ghim",
+      "pin": "Ghim lên đầu",
+      "unpin": "Bỏ ghim",
       "empty": "Không tìm thấy lệnh nào"
     },
     "vaultSearch": {
@@ -1988,8 +1993,20 @@
       "formatting": "Định dạng",
       "sync": "Đồng bộ",
       "ecosystem": "Hệ sinh thái",
-      "developer": "Nhà phát triển"
+      "developer": "Nhà phát triển",
+      "knowledge": "Tri thức"
     },
+    "manageWorkspaces": "Quản lý bố cục làm việc",
+    "saveWorkspaceLayout": "Lưu bố cục làm việc",
+    "newBase": "Tạo Base mới",
+    "openInNewWindow": "Mở ghi chú trong cửa sổ mới",
+    "moveToNewWindow": "Chuyển ghi chú sang cửa sổ mới",
+    "openWebReader": "Mở trình đọc trang web",
+    "revealActiveFile": "Chỉ ra ghi chú đang mở trong danh sách tệp",
+    "collapseAllFolders": "Thu gọn mọi thư mục",
+    "foldAll": "Gập mọi tiêu đề và danh sách",
+    "unfoldAll": "Mở mọi tiêu đề và danh sách",
+    "knowledgeIngest": "Tri thức: nạp nguồn",
     "save": "Lưu ngay",
     "saveAs": "Lưu thành",
     "newFile": "File mới",

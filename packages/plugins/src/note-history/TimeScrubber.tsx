@@ -153,7 +153,7 @@ export function TimeScrubber({ vault, markdown, path, currentContent, onRestore,
           </svg>
           <div className="min-w-0">
             <div className="text-sm font-semibold text-[var(--text-primary)] truncate">{labels.scrubberTitle}</div>
-            <div className="text-[11px] text-[var(--text-muted)] truncate">{path.split("/").pop()}</div>
+            <div className="text-[11px] text-[var(--text-muted)] truncate">{path.split(/[\\/]/).pop()}</div>
           </div>
         </div>
         <button

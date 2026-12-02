@@ -1,21 +1,26 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
+import { confirmDialog } from "./ConfirmDialog";
 import {
   listAttachments,
   deleteAttachment,
   importAttachment,
   getAttachmentType,
   formatFileSize,
-  markdownLinkForAttachment,
+  linkForAttachment,
   type Attachment,
 } from "@/lib/attachment-utils";
+import { loadLinkIndex } from "@/lib/vault-links";
+import { startedInApp } from "@/lib/outside-drops";
 import "@/styles/attachments.css";
 import { t } from "@noteriv/ui/i18n";
 import { useLocale } from "@noteriv/ui/i18n/react";
 
 interface AttachmentManagerProps {
   vaultPath: string;
+  /** The note the link goes into: a link can be a path from its folder. */
+  notePath?: string | null;
   onInsert: (markdownLink: string) => void;
   onClose: () => void;
 }
@@ -25,6 +30,7 @@ type SortField = "name" | "date";
 
 export default function AttachmentManager({
   vaultPath,
+  notePath,
   onInsert,
   onClose,
 }: AttachmentManagerProps) {
@@ -77,19 +83,24 @@ export default function AttachmentManager({
 
   // ── Insert link ──
   const handleInsert = useCallback(
-    (attachment: Attachment) => {
-      const link = markdownLinkForAttachment(attachment.name, attachment.type);
-      onInsert(link);
+    async (attachment: Attachment) => {
+      // Read now, so a file imported a moment ago is among them.
+      const files = await loadLinkIndex(vaultPath, 0);
+      onInsert(linkForAttachment(files, vaultPath, notePath, attachment));
       onClose();
     },
-    [onInsert, onClose],
+    [vaultPath, notePath, onInsert, onClose],
   );
 
   // ── Delete attachment ──
   const handleDelete = useCallback(
     async (e: React.MouseEvent, attachment: Attachment) => {
       e.stopPropagation();
-      const confirmed = window.confirm(t("attachments.confirmDelete", { name: attachment.name }));
+      const confirmed = await confirmDialog({
+        title: t("attachments.confirmDelete", { name: attachment.name }),
+        confirmLabel: t("shell.files.delete"),
+        danger: true,
+      });
       if (!confirmed) return;
 
       await deleteAttachment(attachment.path);
@@ -103,7 +114,8 @@ export default function AttachmentManager({
     e.preventDefault();
     e.stopPropagation();
     dragCounterRef.current++;
-    if (e.dataTransfer.types.includes("Files")) {
+    // A picture dragged from this list carries files too, and is not a new file.
+    if (e.dataTransfer.types.includes("Files") && !startedInApp(e.dataTransfer)) {
       setIsDragging(true);
     }
   }, []);
@@ -128,6 +140,7 @@ export default function AttachmentManager({
       e.stopPropagation();
       setIsDragging(false);
       dragCounterRef.current = 0;
+      if (startedInApp(e.dataTransfer)) return;
 
       const files = Array.from(e.dataTransfer.files);
       if (files.length === 0) return;

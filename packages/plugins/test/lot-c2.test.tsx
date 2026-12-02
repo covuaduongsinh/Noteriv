@@ -92,7 +92,8 @@ describe("canvas plugin", () => {
       nodes: [{ id: "f1", type: "file", x: 0, y: 0, width: 260, height: 120, filePath: "note-id-1" }],
       edges: [],
     };
-    const content = `---\ncanvas: true\n---\n${serializeCanvas(doc as never)}`;
+    // Written as an old Noteriv canvas was (`filePath`, before JSON Canvas), not through today's serializer.
+    const content = `---\ncanvas: true\n---\n${JSON.stringify(doc, null, 2)}`;
     const { api, raw } = fakeApi("web", [], { "note-id-1": { path: "Notes/Alpha.md", content: "Alpha body text" } });
     await canvas.onload(api);
     const view = raw.ui.registerFileView.mock.calls[0][0] as FileView;

@@ -17,13 +17,30 @@ export interface CommandPaletteLabels {
   placeholder: string;
   recent: string;
   empty: string;
+  pinned: string;
+  pin: string;
+  unpin: string;
 }
 
 const defaultLabels = (): CommandPaletteLabels => ({
   placeholder: t("panels.commandPalette.placeholder"),
   recent: t("panels.commandPalette.recent"),
   empty: t("panels.commandPalette.empty"),
+  pinned: t("panels.commandPalette.pinned"),
+  pin: t("panels.commandPalette.pin"),
+  unpin: t("panels.commandPalette.unpin"),
 });
+
+const PINNED_KEY = "noteriv-pinned-commands";
+
+function loadPinned(): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PINNED_KEY) || "[]");
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 export interface CommandPaletteProps<A extends string = string> {
   hotkeys: PaletteItem<A>[];
@@ -60,6 +77,19 @@ export default function CommandPalette<A extends string = string>({ hotkeys: bui
     [builtIn, extraItems, locale]
   );
   const [query, setQuery] = useState("");
+  // Commands the user keeps at the top of the list, by action.
+  const [pinned, setPinned] = useState<string[]>(loadPinned);
+  const togglePin = useCallback((action: string) => {
+    setPinned((prev) => {
+      const next = prev.includes(action) ? prev.filter((p) => p !== action) : [...prev, action];
+      try {
+        localStorage.setItem(PINNED_KEY, JSON.stringify(next));
+      } catch {
+        // Pins that cannot be saved still work until the app closes.
+      }
+      return next;
+    });
+  }, []);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -75,12 +105,20 @@ export default function CommandPalette<A extends string = string>({ hotkeys: bui
     );
   }, [query, hotkeys]);
 
+  // Pinned commands, in the order they were pinned (only shown when the query is empty).
+  const pinnedItems = useMemo(() => {
+    if (query.trim()) return [];
+    return pinned
+      .map((action) => hotkeys.find((h) => h.action === action))
+      .filter((h): h is PaletteItem<string> => h !== undefined);
+  }, [query, pinned, hotkeys]);
+
   const recentItems = useMemo(() => {
     if (query.trim()) return [];
     return recentActions
       .map((action) => hotkeys.find((h) => h.action === action))
-      .filter((h): h is PaletteItem<string> => h !== undefined);
-  }, [query, recentActions, hotkeys]);
+      .filter((h): h is PaletteItem<string> => h !== undefined && !pinned.includes(h.action));
+  }, [query, recentActions, hotkeys, pinned]);
 
   const grouped = useMemo(() => {
     const groups: { category: string; items: PaletteItem<string>[] }[] = [];
@@ -95,7 +133,7 @@ export default function CommandPalette<A extends string = string>({ hotkeys: bui
     return groups;
   }, [filtered]);
 
-  const flatItems = useMemo(() => [...recentItems, ...filtered], [recentItems, filtered]);
+  const flatItems = useMemo(() => [...pinnedItems, ...recentItems, ...filtered], [pinnedItems, recentItems, filtered]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -141,6 +179,47 @@ export default function CommandPalette<A extends string = string>({ hotkeys: bui
   );
 
   let flatIdx = 0;
+  // A row is a div, so the pin inside it can be a real button.
+  const renderRow = (item: PaletteItem<string>, keyPrefix: string) => {
+    const idx = flatIdx++;
+    const isActive = idx === selectedIdx;
+    const isPinned = pinned.includes(item.action);
+    return (
+      <div
+        key={`${keyPrefix}-${item.action}`}
+        data-cmd-idx={idx}
+        role="button"
+        tabIndex={-1}
+        className={`palette-item cmd-row${isActive ? " palette-item-active" : ""}`}
+        onClick={() => executeCommand(item.action)}
+        onMouseEnter={() => setSelectedIdx(idx)}
+      >
+        <span className="palette-item-name">{item.label}</span>
+        {item.keys && <span className="cmd-keys">{formatHotkey(item.keys, platform)}</span>}
+        <button
+          type="button"
+          className={`cmd-pin${isPinned ? " cmd-pin-on" : ""}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePin(item.action);
+          }}
+          title={isPinned ? text.unpin : text.pin}
+          aria-label={`${isPinned ? text.unpin : text.pin}: ${item.label}`}
+          aria-pressed={isPinned}
+        >
+          <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M9.5 1.5l5 5-2 .5-3 3 .5 3.5-1 1-3-3-4 4 4-4-3-3 1-1 3.5.5 3-3 .5-2z"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              fill={isPinned ? "currentColor" : "none"}
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className="palette-overlay" onClick={onClose}>
@@ -161,46 +240,22 @@ export default function CommandPalette<A extends string = string>({ hotkeys: bui
         </div>
 
         <div className="palette-list" ref={listRef}>
+          {pinnedItems.length > 0 && (
+            <div>
+              <div className="cmd-category cmd-category-recent">{text.pinned}</div>
+              {pinnedItems.map((item) => renderRow(item, "pinned"))}
+            </div>
+          )}
           {recentItems.length > 0 && (
             <div>
               <div className="cmd-category cmd-category-recent">{text.recent}</div>
-              {recentItems.map((item) => {
-                const idx = flatIdx++;
-                const isActive = idx === selectedIdx;
-                return (
-                  <button
-                    key={`recent-${item.action}`}
-                    data-cmd-idx={idx}
-                    className={`palette-item${isActive ? " palette-item-active" : ""}`}
-                    onClick={() => executeCommand(item.action)}
-                    onMouseEnter={() => setSelectedIdx(idx)}
-                  >
-                    <span className="palette-item-name">{item.label}</span>
-                    {item.keys && <span className="cmd-keys">{formatHotkey(item.keys, platform)}</span>}
-                  </button>
-                );
-              })}
+              {recentItems.map((item) => renderRow(item, "recent"))}
             </div>
           )}
           {grouped.map((group) => (
             <div key={group.category}>
               <div className="cmd-category">{group.category}</div>
-              {group.items.map((item) => {
-                const idx = flatIdx++;
-                const isActive = idx === selectedIdx;
-                return (
-                  <button
-                    key={item.action}
-                    data-cmd-idx={idx}
-                    className={`palette-item${isActive ? " palette-item-active" : ""}`}
-                    onClick={() => executeCommand(item.action)}
-                    onMouseEnter={() => setSelectedIdx(idx)}
-                  >
-                    <span className="palette-item-name">{item.label}</span>
-                    {item.keys && <span className="cmd-keys">{formatHotkey(item.keys, platform)}</span>}
-                  </button>
-                );
-              })}
+              {group.items.map((item) => renderRow(item, "all"))}
             </div>
           ))}
           {flatItems.length === 0 && <div className="palette-empty">{text.empty}</div>}

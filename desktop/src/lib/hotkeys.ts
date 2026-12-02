@@ -66,7 +66,19 @@ export type HotkeyAction =
   | "importFromApp"
   | "togglePinTab"
   | "splitEditor"
-  | "closeSplit";
+  | "closeSplit"
+  | "manageWorkspaces"
+  | "saveWorkspaceLayout"
+  | "newBase"
+  | "openInNewWindow"
+  | "moveToNewWindow"
+  | "openWebReader"
+  | "revealActiveFile"
+  | "collapseAllFolders"
+  | "foldAll"
+  | "unfoldAll"
+  // Knowledge
+  | "knowledgeIngest";
 
 export interface HotkeyBinding {
   action: HotkeyAction;
@@ -158,12 +170,53 @@ export const DEFAULT_HOTKEYS: HotkeyBinding[] = [
   // Note history & lint
   { action: "splitEditor", label: "Split Editor", keys: "Ctrl+\\", category: "View" },
   { action: "closeSplit", label: "Close Split", keys: "Ctrl+Shift+\\", category: "View" },
+  { action: "manageWorkspaces", label: "Manage Workspace Layouts", keys: "", category: "View" },
+  { action: "saveWorkspaceLayout", label: "Save Workspace Layout", keys: "", category: "View" },
+  { action: "newBase", label: "Create New Base", keys: "", category: "File" },
+  { action: "openInNewWindow", label: "Open the Note in a New Window", keys: "", category: "View" },
+  { action: "moveToNewWindow", label: "Move the Note to a New Window", keys: "", category: "View" },
+  { action: "openWebReader", label: "Open the Web Page Reader", keys: "", category: "View" },
+  { action: "revealActiveFile", label: "Reveal the Open Note in the File List", keys: "", category: "Navigation" },
+  { action: "collapseAllFolders", label: "Collapse All Folders", keys: "", category: "View" },
+  { action: "foldAll", label: "Fold All Headings and Lists", keys: "", category: "View" },
+  { action: "unfoldAll", label: "Unfold All Headings and Lists", keys: "", category: "View" },
+  // Knowledge
+  { action: "knowledgeIngest", label: "Knowledge: Ingest Source", keys: "", category: "Knowledge" },
 ];
 
 /**
  * Parse a key combo string like "Ctrl+Shift+F" and check if
  * a KeyboardEvent matches it.
  */
+/**
+ * Actions the editor handles itself. The app's key handler skips these, and the
+ * editor keeps their keys.
+ */
+export const EDITOR_NATIVE_ACTIONS: ReadonlySet<HotkeyAction> = new Set<HotkeyAction>([
+  "findInFile",
+  "undo",
+  "redo",
+]);
+
+// The bindings currently in effect, kept here so the editor can consult them
+// without being re-created whenever a shortcut is rebound.
+let activeHotkeys: HotkeyBinding[] = DEFAULT_HOTKEYS;
+
+export function setActiveHotkeys(bindings: HotkeyBinding[]): void {
+  activeHotkeys = bindings;
+}
+
+/**
+ * True when a key press is one of the app's shortcuts. The editor uses this to
+ * leave the key alone: otherwise Ctrl+G opens the graph and the editor's search
+ * panel, and Ctrl+D opens the daily note and selects the next occurrence.
+ */
+export function isAppHotkey(e: KeyboardEvent): boolean {
+  return activeHotkeys.some(
+    (b) => b.keys && !EDITOR_NATIVE_ACTIONS.has(b.action) && matchesHotkey(e, b.keys)
+  );
+}
+
 export function matchesHotkey(e: KeyboardEvent, keys: string): boolean {
   const parts = keys.toLowerCase().split("+").map((p) => p.trim());
   const needCtrl = parts.includes("ctrl") || parts.includes("cmd");

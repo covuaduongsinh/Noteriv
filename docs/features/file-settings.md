@@ -1,0 +1,135 @@
+---
+title: File Settings
+order: 19
+---
+
+# File Settings
+
+These settings decide where new notes go, where attachments are saved, which files are left out of search and suggestions, and what happens to a file you delete. They are all in Settings > General (`Ctrl+,`) in the desktop app. They were added after 2.4.13.
+
+| Setting | Choices | Default |
+|---|---|---|
+| New notes go | At the top of the vault, Beside the open note, In a folder I choose | At the top of the vault |
+| Folder for new notes | A folder inside the vault | Empty |
+| Attachment folder | A folder inside the vault | `attachments` |
+| Deleted files | Move to Noteriv's trash, Move to the system trash | Move to Noteriv's trash |
+| Excluded files | One pattern per line | Empty |
+
+The same section has **Reveal the open note**, described in [File List](./file-list.md#reveal-the-open-note), **New link format** and **Use \[\[Wikilinks\]\]**, described under [Link Format](./wiki-links.md#link-format), and **Open web links in the reader**, described in [Web Page Reader](./web-reader.md).
+
+## Where New Notes Go
+
+**New notes go** sets the folder a new note is created in.
+
+| Choice | The note is created |
+|---|---|
+| At the top of the vault | In the vault folder itself |
+| Beside the open note | In the same folder as the note you have open. With no note open, at the top of the vault |
+| In a folder I choose | In the folder named in **Folder for new notes** |
+
+**Folder for new notes** appears when you pick the third choice. Write a folder inside the vault, such as `Inbox` or `Projects/Drafts`. The folder is created if it does not exist. If the box is empty, new notes go to the top of the vault.
+
+The setting is used by:
+
+- **New File** (`Ctrl+N`), the new-file button in the sidebar header and the new-note button in the ribbon. The note is called `Untitled`, or `Untitled 2`, `Untitled 3` and so on if that name is taken.
+- **Create New Unique Note**, described below.
+- **Create New Base**, which makes a `.base` file. See [Bases](../views/bases.md).
+- On the [command line](../reference/command-line.md), `noteriv unique`, and `noteriv new` with no name or with a name that has no folder in it. The `noteriv://` links that do the same follow it too.
+- **Save to vault** in the [web page reader](./web-reader.md). There, **Beside the open note** counts as the top of the vault.
+
+It is not used when you right-click a folder in the file list and choose **New File**. That note is created in the folder you clicked.
+
+## Unique Notes
+
+The command **Create New Unique Note** makes an empty note named after the current date and time, to the minute, and opens it. The name has the form `YYYYMMDDHHmm`:
+
+```text
+202611131045.md
+```
+
+That is 13 November 2026 at 10:45, in your computer's local time. If a note with that name already exists in the folder, the next free minute is used: `202611131046`, and so on.
+
+The note is created where **New notes go** says. The command has no default shortcut. Run it from the command palette (`Ctrl+Shift+P`), or give it a shortcut in Settings > Shortcuts.
+
+## Attachment Folder
+
+**Attachment folder** is the folder inside the vault that new attachments are saved to. It is used for:
+
+- Images you [paste or drop](../editor/live-mode.md#pasting-and-dropping-images) into the editor.
+- Recordings made with the Audio Recorder.
+- Files you add in the Attachment Manager. The manager also lists what is in this folder, and the links it inserts point to it.
+- An image you add to a [canvas](../views/canvas.md) from outside the vault. It is copied into this folder.
+
+Write a folder inside the vault, such as `attachments` or `files/media`. If the box is empty, `attachments` is used.
+
+How the link to an attachment is written depends on where it comes from:
+
+| Added by | What is put in the note |
+|---|---|
+| The Attachment Manager, the Audio Recorder | A link in the format chosen under [Link Format](./wiki-links.md#link-format). With the default settings a picture, a sound file or a video is embedded as `![[photo.png]]`, and a PDF or any other file is linked as `[[paper.pdf]]`. Versions up to 2.4.13 write `![photo.png](attachments/photo.png)` |
+| Pasting or dropping an image into the editor | `![](attachments/photo.png)`, with the attachment folder at the start of the path |
+
+Things to know:
+
+- Changing the setting does not move files that are already in the old folder. Links to them keep working.
+- Versions up to 2.4.13 save dropped images to a hidden `.imgs` folder. Images already there still show.
+- [Importing notes](../getting-started/importing.md) does not use this setting. An import puts its attachments in an `attachments` folder inside the folder the notes are imported into.
+
+## Excluded Files
+
+**Excluded files** is a list of folders, files and file endings to leave out. Write one pattern per line:
+
+```text
+Archive
+Templates/Old.md
+*.tmp
+```
+
+| Pattern | Leaves out |
+|---|---|
+| `Archive` | The folder `Archive` at the top of the vault, and everything in it |
+| `Projects/Old` | A folder further down, by its path from the top of the vault |
+| `Templates/Old.md` | One file, by its path from the top of the vault |
+| `*.tmp` | Every file whose name ends in `.tmp` |
+
+How patterns are read:
+
+- A folder or file pattern is a path from the top of the vault. `Archive` does not match `Notes/Archive`, and it does not match a folder called `Archived`.
+- `*` is only understood at the start of a pattern, where it means "ends with". There are no other wildcards.
+- Case is ignored.
+- Blank lines, and lines that start with `#`, are ignored.
+
+Excluded files are left out of:
+
+- [Vault Search](./search.md#vault-search), and the results of a [`query` block](./search.md#search-results-in-a-note)
+- [Quick Open](./search.md#quick-open)
+- The suggestions shown after typing `[[`
+- The [graph view](../views/graph-view.md)
+- Unlinked mentions in the [links panel](./wiki-links.md#links-panel)
+
+They are still shown in the file list, and you can open them and link to them as usual. The setting is not applied to the rows of a [base](../views/bases.md), or to `noteriv search` on the [command line](../reference/command-line.md).
+
+## Deleted Files
+
+**Deleted files** sets where a file goes when you delete it.
+
+| Choice | What happens |
+|---|---|
+| Move to Noteriv's trash | The file is moved to `.noteriv/trash/` inside the vault. You can restore it in Noteriv with the **Open Trash** command |
+| Move to the system trash | The file is moved to your computer's own trash: the Recycle Bin on Windows, the Trash on macOS, the desktop's trash on Linux. You restore it from there, not from Noteriv |
+
+If a file cannot be moved to the system trash, the status bar says so and the file stays where it is.
+
+The setting applies to:
+
+- **Delete** in the right-click menu of the file list, and **Delete N Files** when several files are selected.
+- The **Delete File** command, which deletes the open note.
+
+Before anything is deleted, Noteriv asks, and the question says where the file will go.
+
+Folders depend on the choice:
+
+| Choice | Deleting a folder from the file list |
+|---|---|
+| Move to Noteriv's trash | The folder and everything in it are deleted for good. Noteriv's trash holds files only. The question says so before anything is deleted |
+| Move to the system trash | The folder and everything in it go to the system trash, and can be put back from there |

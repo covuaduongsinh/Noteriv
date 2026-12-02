@@ -5,6 +5,7 @@ import VaultSwitcher from "./VaultSwitcher";
 import ContextMenu, { ContextMenuItem } from "./ContextMenu";
 import { t } from "@noteriv/ui/i18n";
 import { useLocale } from "@noteriv/ui/i18n/react";
+import { TAB_DRAG } from "@/lib/drag-kinds";
 
 interface Tab {
   filePath: string;
@@ -95,7 +96,8 @@ export default function TitleBar({
   const handleDragStart = (e: React.DragEvent, idx: number) => {
     setDragIdx(idx);
     e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", String(idx));
+    // Not as text, which would be typed into a note the tab is let go over.
+    e.dataTransfer.setData(TAB_DRAG, String(idx));
   };
 
   const handleDragOver = (e: React.DragEvent, idx: number) => {
@@ -238,6 +240,7 @@ export default function TitleBar({
             <button
               onClick={() => onViewModeChange("live")}
               className={`view-toggle-btn ${viewMode === "live" ? "vt-active" : ""}`}
+              title="Live: the note is rendered as you write, and the line with the cursor shows its markdown"
             >
               {t("shell.status.mode.live")}
             </button>
@@ -301,6 +304,10 @@ export default function TitleBar({
               onDrop={(e) => handleDrop(e, idx)}
               onDragEnd={handleDragEnd}
               onClick={() => onTabSelect(tab.filePath)}
+              // Middle-click closes the tab. mouseup rather than auxclick so it
+              // works in every webview; mousedown is cancelled to stop autoscroll.
+              onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
+              onMouseUp={(e) => { if (e.button === 1) onTabClose(tab.filePath); }}
               onContextMenu={(e) => handleTabContextMenu(e, tab.filePath)}
               title={tab.filePath}
               className={`tab${isActive ? " tab-active" : ""}${isDragging ? " tab-dragging" : ""}${isDragOver ? " tab-dragover" : ""}${isPinned ? " tab-pinned" : ""}`}

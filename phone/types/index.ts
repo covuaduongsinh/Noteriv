@@ -8,6 +8,21 @@ export interface Vault {
   gitBranch: string;
   autoSync: boolean;
   lastOpened: number;
+  /** The WebDAV folder this vault syncs with, if any. Its password is kept apart, in the app's storage. */
+  webdav?: VaultWebDav | null;
+}
+
+export interface VaultWebDav {
+  /** The server's WebDAV address. */
+  url: string;
+  username: string;
+  /** The folder on the server, for example `/Noteriv`. */
+  remotePath: string;
+  /**
+   * The name of the certificate in this phone's own store that is shown to the
+   * server when it asks for one. Android only; most servers never ask.
+   */
+  clientCertificate?: string | null;
 }
 
 export type GitProvider = 'github' | 'gitlab' | 'gitea';

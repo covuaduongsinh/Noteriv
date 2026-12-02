@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { t } from "@noteriv/ui/i18n";
 import { useLocale } from "@noteriv/ui/i18n/react";
+import { confirmDialog } from "./ConfirmDialog";
 
 interface VaultSwitcherProps {
   vaults: Vault[];
@@ -91,11 +92,14 @@ export default function VaultSwitcher({
                     )}
                     {vaults.length > 1 && (
                       <button
-                        onClick={(e) => {
+                        onClick={async (e) => {
                           e.stopPropagation();
-                          if (confirm(t("desktop.vaults.confirmRemove", { name: vault.name }))) {
-                            onDelete(vault.id);
-                          }
+                          const confirmed = await confirmDialog({
+                            title: t("desktop.vaults.confirmRemove", { name: vault.name }),
+                            confirmLabel: t("desktop.vaults.remove"),
+                            danger: true,
+                          });
+                          if (confirmed) onDelete(vault.id);
                         }}
                         className="vault-action-btn vault-delete"
                         title={t("desktop.vaults.remove")}

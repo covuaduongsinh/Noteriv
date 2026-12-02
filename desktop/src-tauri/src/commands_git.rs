@@ -94,11 +94,13 @@ fn run_git(args: &[&str], cwd: &Path, token: Option<&str>) -> GitRunResult {
     // On Windows, a spawned console-subsystem process (git.exe) briefly flashes
     // a visible cmd window unless told not to create one. Auto-sync runs this
     // every few seconds, so without this flag the user sees a black window
-    // flicker on a loop. CREATE_NO_WINDOW = 0x08000000.
+    // flicker on a loop. With it git gets a console that has no window, and the
+    // ssh or askpass it starts in turn share it.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
     // Disable every credential helper (libsecret, manager, store, gnome-keyring,
@@ -172,7 +174,6 @@ fn run_git(args: &[&str], cwd: &Path, token: Option<&str>) -> GitRunResult {
 }
 
 fn run_with_timeout(mut cmd: Command, timeout: Duration) -> GitRunResult {
-    use std::io::Read;
     use std::process::Stdio;
     use wait_timeout::ChildExt;
 
@@ -188,10 +189,17 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> GitRunResult {
         }
     };
 
+    // Both pipes are read while git runs. A pipe holds only so much (64 KB on
+    // Linux), and with nobody reading it git stops when it is full and never
+    // exits: a commit of a few thousand new notes, a status with that many
+    // changes or an old version of a long note ended in a timeout.
+    let stdout = read_in_background(child.stdout.take());
+    let stderr = read_in_background(child.stderr.take());
+
     let status = match child.wait_timeout(timeout) {
         Ok(Some(s)) => s,
         Ok(None) => {
-            // Timed out — kill it.
+            // Timed out — kill it. The readers end when the pipes close.
             let _ = child.kill();
             let _ = child.wait();
             return GitRunResult {
@@ -211,14 +219,8 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> GitRunResult {
         }
     };
 
-    let mut stdout = String::new();
-    let mut stderr = String::new();
-    if let Some(mut s) = child.stdout.take() {
-        let _ = s.read_to_string(&mut stdout);
-    }
-    if let Some(mut s) = child.stderr.take() {
-        let _ = s.read_to_string(&mut stderr);
-    }
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
 
     GitRunResult {
         stdout: stdout.trim().to_string(),
@@ -227,15 +229,75 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> GitRunResult {
     }
 }
 
+/// Read a pipe to its end on a thread of its own.
+fn read_in_background<R>(pipe: Option<R>) -> std::thread::JoinHandle<String>
+where
+    R: std::io::Read + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+/// Mask the user-info part of every URL in `text`. Git echoes remote URLs in
+/// its errors ("unable to access 'https://user:token@host/...'"), and the sync
+/// commands pass an authenticated URL, so raw stderr must not reach the UI.
+fn redact_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c == '/' || c.is_whitespace() || c == '\'' || c == '"')
+            .unwrap_or(tail.len());
+        match tail[..end].rfind('@') {
+            Some(at) => {
+                out.push_str("***@");
+                rest = &tail[at + 1..];
+            }
+            None => rest = tail,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A failed git invocation's message, safe to show to the user.
+fn git_error(r: &GitRunResult) -> String {
+    if r.stderr.is_empty() {
+        "git command failed".into()
+    } else {
+        redact_credentials(&r.stderr)
+    }
+}
+
+/// True when a pull failed only because the branch doesn't exist on the
+/// remote yet — the normal state of a freshly created, empty repository.
+fn remote_branch_missing(r: &GitRunResult) -> bool {
+    r.stderr.contains("couldn't find remote ref")
+}
+
+/// Older versions pushed with `-u <authenticated URL>`, which saved that URL
+/// (token included) as the branch's upstream in .git/config. Point the branch
+/// back at the `origin` remote so the token no longer sits there in plain text.
+fn repair_upstream(p: &Path, branch: &str) {
+    let key = format!("branch.{branch}.remote");
+    let r = run_git(&["config", "--get", &key], p, None);
+    if r.success && r.stdout.contains("://") {
+        let _ = run_git(&["config", &key, "origin"], p, None);
+    }
+}
+
 fn ok_or_err(r: GitRunResult) -> Result<String, String> {
     if r.success {
         Ok(r.stdout)
     } else {
-        Err(if r.stderr.is_empty() {
-            "git command failed".into()
-        } else {
-            r.stderr
-        })
+        Err(git_error(&r))
     }
 }
 
@@ -356,19 +418,24 @@ fn commit_all(dir: &Path, msg: &str) -> Result<(), String> {
 }
 
 /// Fetches `branch` and merges it (3-way). Local changes must already be committed.
-/// A fetch failure (empty remote, offline) is not an error here: there is nothing to
-/// merge, and the push that follows reports real network problems.
+/// An empty remote (the branch doesn't exist there yet) is not an error: there is
+/// nothing to merge, and the push that follows creates the branch. Authentication,
+/// network and "repository not found" failures are reported, so a misconfigured
+/// remote never looks like a successful sync.
 fn merge_remote(dir: &Path, pull_url: &str, branch: &str, token: Option<&str>) -> Result<Vec<String>, String> {
     let fetch = run_git(&["fetch", "--", pull_url, branch], dir, token);
     if !fetch.success {
-        return Ok(Vec::new());
+        if remote_branch_missing(&fetch) {
+            return Ok(Vec::new());
+        }
+        return Err(format!("Sync failed while pulling: {}", git_error(&fetch)));
     }
     let merge = run_git(&["merge", "--no-edit", "--", "FETCH_HEAD"], dir, None);
     if merge.success {
         return Ok(Vec::new());
     }
     if !merge_in_progress(dir) {
-        return Err(format!("Sync paused: could not merge remote changes. {}", merge.stderr));
+        return Err(format!("Sync paused: could not merge remote changes. {}", git_error(&merge)));
     }
     let copies = resolve_conflicts_keep_both(dir)?;
     let msg = format!("Noteriv: merge remote changes ({} conflict copies)", copies.len());
@@ -492,16 +559,25 @@ pub async fn git_set_remote(app: tauri::AppHandle, args: SetRemoteInput) -> Resu
 pub async fn git_set_remote_impl(scope: Option<&PathScope>, args: SetRemoteInput) -> Result<bool, String> {
     let p = Path::new(&args.dir);
     check_dir_scope(scope, p)?;
-    if !is_safe_remote_url(&args.url) {
+    let url = args.url.trim().trim_end_matches('/');
+    let existing = run_git(&["remote", "get-url", "origin"], p, None);
+    if url.is_empty() {
+        // Clearing the remote in settings has to remove it from the repo too,
+        // or `git status` keeps reporting one and sync keeps trying to use it.
+        if existing.success {
+            ok_or_err(run_git(&["remote", "remove", "origin"], p, None))?;
+        }
+        return Ok(true);
+    }
+    if !is_safe_remote_url(url) {
         return Err("Invalid remote URL. Only HTTPS URLs are allowed.".into());
     }
-    let existing = run_git(&["remote", "get-url", "origin"], p, None);
     if existing.success {
-        if existing.stdout != args.url {
-            ok_or_err(run_git(&["remote", "set-url", "--", "origin", &args.url], p, None))?;
+        if existing.stdout != url {
+            ok_or_err(run_git(&["remote", "set-url", "--", "origin", url], p, None))?;
         }
     } else {
-        ok_or_err(run_git(&["remote", "add", "--", "origin", &args.url], p, None))?;
+        ok_or_err(run_git(&["remote", "add", "--", "origin", url], p, None))?;
     }
     Ok(true)
 }
@@ -589,6 +665,9 @@ pub async fn git_sync(app: tauri::AppHandle, args: GitSyncInput) -> Result<Vec<S
 }
 
 pub async fn git_sync_impl(scope: Option<&PathScope>, args: GitSyncInput) -> Result<Vec<String>, String> {
+    // Held for the whole sync (no await below): git rewrites vault files while
+    // it merges, so no app write may land in between.
+    let _guard = crate::commands_fs::lock_file_mutations();
     let p = Path::new(&args.dir);
     check_dir_scope(scope, p)?;
     assert_is_own_repo_root(p)?;
@@ -603,6 +682,7 @@ pub async fn git_sync_impl(scope: Option<&PathScope>, args: GitSyncInput) -> Res
     if !is_safe_branch(&branch) {
         return Err(format!("Unsafe branch name: {branch}"));
     }
+    repair_upstream(p, &branch);
     let remote_r = run_git(&["remote", "get-url", "origin"], p, None);
     let remote = if remote_r.success {
         Some(remote_r.stdout.clone())
@@ -646,26 +726,27 @@ pub async fn git_sync_impl(scope: Option<&PathScope>, args: GitSyncInput) -> Res
             Some(c) => c.auth_url(r),
             None => "origin".into(),
         };
-        let push = run_git(&["push", "-u", "--", &push_url, &branch], p, token_ref);
+        // No `-u`: with an authenticated URL it would store the token in
+        // .git/config as the branch's upstream.
+        let push = run_git(&["push", "--", &push_url, &branch], p, token_ref);
         if !push.success {
             // Unreachable host, bad credentials, and non-fast-forward rejections
             // all land here — this result used to be discarded entirely, which
             // is how a sync against a bad remote/credentials could still return
-            // Ok(true) and report success to the UI.
+            // Ok(true) and report success to the UI. The message goes through
+            // git_error so an authenticated URL in stderr never reaches the UI.
+            let lower = push.stderr.to_lowercase();
             let rejected = push.stderr.contains("[rejected]")
-                || push.stderr.to_lowercase().contains("non-fast-forward")
-                || push.stderr.to_lowercase().contains("fetch first")
-                || push.stderr.to_lowercase().contains("stale info");
+                || lower.contains("non-fast-forward")
+                || lower.contains("fetch first")
+                || lower.contains("stale info");
             return Err(if rejected {
                 format!(
                     "Sync paused: remote has changes that weren't merged locally; push was rejected. {}",
-                    push.stderr
+                    git_error(&push)
                 )
             } else {
-                format!(
-                    "Sync failed: could not push to remote. {}",
-                    if push.stderr.is_empty() { "unknown git push error" } else { &push.stderr }
-                )
+                format!("Sync failed while pushing: {}", git_error(&push))
             });
         }
     }
@@ -686,6 +767,8 @@ pub async fn git_pull(app: tauri::AppHandle, args: GitDirVaultInput) -> Result<b
 }
 
 pub async fn git_pull_impl(scope: Option<&PathScope>, args: GitDirVaultInput) -> Result<bool, String> {
+    // Same as git_sync: no app write may land while git rewrites vault files.
+    let _guard = crate::commands_fs::lock_file_mutations();
     let p = Path::new(&args.dir);
     check_dir_scope(scope, p)?;
     assert_is_own_repo_root(p)?;
@@ -694,6 +777,7 @@ pub async fn git_pull_impl(scope: Option<&PathScope>, args: GitDirVaultInput) ->
     if !is_safe_branch(&branch) {
         return Err(format!("Unsafe branch name: {branch}"));
     }
+    repair_upstream(p, &branch);
     if rebase_in_progress(p) {
         let _ = run_git(&["rebase", "--abort"], p, None);
     }
@@ -712,7 +796,11 @@ pub async fn git_pull_impl(scope: Option<&PathScope>, args: GitDirVaultInput) ->
     };
     let fetch = run_git(&["fetch", "--", &pull_url, &branch], p, token);
     if !fetch.success {
-        return Err(fetch.stderr);
+        // An empty remote has no branch to pull yet; that one is fine.
+        if remote_branch_missing(&fetch) {
+            return Ok(true);
+        }
+        return Err(git_error(&fetch));
     }
     merge_remote(p, &pull_url, &branch, token)?;
     Ok(true)
@@ -736,7 +824,7 @@ pub async fn git_fetch_impl(scope: Option<&PathScope>, args: GitDirVaultInput) -
         run_git(&["fetch", "--", "origin"], p, None)
     };
     if !res.success {
-        return Err(res.stderr);
+        return Err(git_error(&res));
     }
     Ok(true)
 }
@@ -1350,5 +1438,161 @@ mod repo_root_tests {
         assert_eq!(logs.len(), 0);
 
         let _ = fs::remove_dir_all(&valid_dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scratch directory, removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl std::ops::Deref for Scratch {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
+        let suffix = format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let dir = std::env::temp_dir().join(format!("noteriv-git-{name}-{suffix}"));
+        fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> GitRunResult {
+        run_git(args, dir, None)
+    }
+
+    /// A vault repo on `main` with one committed note and a local identity.
+    fn vault(name: &str) -> Scratch {
+        let dir = scratch(name);
+        assert!(git(&dir, &["init", "-b", "main"]).success);
+        git(&dir, &["config", "user.email", "test@example.com"]);
+        git(&dir, &["config", "user.name", "Test"]);
+        fs::write(dir.join("note.md"), "hello").unwrap();
+        git(&dir, &["add", "-A"]);
+        assert!(git(&dir, &["commit", "-m", "init"]).success);
+        dir
+    }
+
+    fn sync(dir: &Path) -> Result<Vec<String>, String> {
+        tauri::async_runtime::block_on(git_sync_impl(
+            None,
+            GitSyncInput {
+                dir: dir.to_string_lossy().into_owned(),
+                message: Some("test sync".into()),
+                vault_id: None,
+            },
+        ))
+    }
+
+    #[test]
+    fn reads_more_output_than_a_pipe_holds() {
+        let dir = vault("large-output");
+        // A status line for each of these comes to well over 64 KB. Few files
+        // with long names, so that a slow disk does not make git itself slow.
+        let padding = "a-note-with-a-long-name-".repeat(4);
+        for i in 0..800 {
+            fs::write(dir.join(format!("{padding}{i:04}.md")), "x").unwrap();
+        }
+        // A command that was left waiting comes back as a failure: "git
+        // command timed out after 30s".
+        let status = git(&dir, &["status", "--porcelain"]);
+        assert!(status.success, "{}", status.stderr);
+        assert_eq!(status.stdout.lines().count(), 800);
+        assert!(status.stdout.len() > 64 * 1024);
+
+        // The commit prints a line for every new file.
+        assert!(git(&dir, &["add", "-A"]).success);
+        let commit = git(&dir, &["commit", "-m", "many notes"]);
+        assert!(commit.success, "{}", commit.stderr);
+        assert!(commit.stdout.len() > 64 * 1024);
+    }
+
+    #[test]
+    fn redacts_credentials_in_urls() {
+        assert_eq!(
+            redact_credentials("fatal: unable to access 'https://oauth2:glpat-SECRET@gitlab.com/a/b.git/': 403"),
+            "fatal: unable to access 'https://***@gitlab.com/a/b.git/': 403"
+        );
+        assert_eq!(
+            redact_credentials("https://user:p@ss@host/x and https://other@h2/y"),
+            "https://***@host/x and https://***@h2/y"
+        );
+        assert_eq!(
+            redact_credentials("fatal: repository 'https://gitlab.com/a/b.git/' not found"),
+            "fatal: repository 'https://gitlab.com/a/b.git/' not found"
+        );
+        assert_eq!(redact_credentials("no urls here"), "no urls here");
+    }
+
+    #[test]
+    fn sync_reports_an_unreachable_remote() {
+        let dir = vault("unreachable");
+        let missing = dir.join("does-not-exist.git");
+        git(&dir, &["remote", "add", "origin", &missing.to_string_lossy()]);
+        let err = sync(&dir).expect_err("a missing remote must fail the sync");
+        assert!(err.starts_with("Sync failed while pulling"), "{err}");
+    }
+
+    #[test]
+    fn sync_pushes_to_an_empty_remote() {
+        let dir = vault("empty-remote");
+        let remote = scratch("empty-remote-bare");
+        assert!(git(&remote, &["init", "--bare", "-b", "main"]).success);
+        git(&dir, &["remote", "add", "origin", &remote.to_string_lossy()]);
+        assert_eq!(sync(&dir), Ok(Vec::new()));
+        let pushed = git(&remote, &["log", "--oneline", "main"]);
+        assert!(pushed.success && pushed.stdout.contains("init"), "{}", pushed.stdout);
+    }
+
+    #[test]
+    fn sync_repairs_an_upstream_that_stored_a_token() {
+        let dir = vault("upstream");
+        let remote = scratch("upstream-bare");
+        assert!(git(&remote, &["init", "--bare", "-b", "main"]).success);
+        git(&dir, &["remote", "add", "origin", &remote.to_string_lossy()]);
+        git(&dir, &["config", "branch.main.remote", "https://oauth2:SECRET@gitlab.example.com/a/b.git"]);
+        assert_eq!(sync(&dir), Ok(Vec::new()));
+        assert_eq!(git(&dir, &["config", "--get", "branch.main.remote"]).stdout, "origin");
+    }
+
+    #[test]
+    fn clearing_the_remote_removes_it() {
+        let dir = vault("clear-remote");
+        let set = |url: &str| {
+            tauri::async_runtime::block_on(git_set_remote_impl(
+                None,
+                SetRemoteInput {
+                    dir: dir.to_string_lossy().into_owned(),
+                    url: url.into(),
+                },
+            ))
+        };
+        assert_eq!(set("https://gitlab.example.com/a/b.git/"), Ok(true));
+        assert_eq!(
+            git(&dir, &["remote", "get-url", "origin"]).stdout,
+            "https://gitlab.example.com/a/b.git"
+        );
+        assert_eq!(set("  "), Ok(true));
+        assert!(!git(&dir, &["remote", "get-url", "origin"]).success);
+        // Only HTTPS remotes may be set.
+        assert!(set("git@github.com:user/repo.git").is_err());
     }
 }

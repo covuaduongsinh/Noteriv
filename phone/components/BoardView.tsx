@@ -8,10 +8,12 @@ import {
   StyleSheet,
   Alert,
   Dimensions,
+  type TextInputInstance,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { useT } from '@/lib/i18n';
+import { tOr } from '@noteriv/ui/i18n';
 import {
   parseBoard,
   serializeBoard,
@@ -22,6 +24,7 @@ import {
   updateCard,
   toggleCard,
   moveCard,
+  hiddenLineCount,
   type BoardData,
   type BoardCard,
   type BoardColumn,
@@ -34,6 +37,15 @@ interface BoardViewProps {
 
 const COL_WIDTH = Dimensions.get('window').width * 0.7;
 
+/**
+ * "1 line that the board does not show will be removed with it.", for the delete questions. English until the
+ * catalogs have `phone.boardView.hiddenLines`.
+ */
+function hiddenLinesLabel(count: number): string {
+  const fallback = `${count} ${count === 1 ? 'line' : 'lines'} that the board does not show will be removed with it.`;
+  return tOr('phone.boardView.hiddenLines', fallback, { count });
+}
+
 export default function BoardView({ content, onChange }: BoardViewProps) {
   const t = useT();
   const { colors } = useTheme();
@@ -44,8 +56,8 @@ export default function BoardView({ content, onChange }: BoardViewProps) {
   const [newCardText, setNewCardText] = useState('');
   const [addingColumn, setAddingColumn] = useState(false);
   const [newColTitle, setNewColTitle] = useState('');
-  const editRef = useRef<TextInput>(null);
-  const newCardRef = useRef<TextInput>(null);
+  const editRef = useRef<TextInputInstance>(null);
+  const newCardRef = useRef<TextInputInstance>(null);
 
   useEffect(() => {
     setBoard(parseBoard(content));
@@ -68,7 +80,14 @@ export default function BoardView({ content, onChange }: BoardViewProps) {
   }, [board, newCardText, emit]);
 
   const handleRemoveCard = useCallback((colId: string, cardId: string) => {
-    Alert.alert(t('phone.boardView.deleteCardTitle'), t('phone.boardView.deleteCardMessage'), [
+    // Sub-items and notes under a card are in the file but not on the board,
+    // so deleting the card would take them without a word.
+    const card = board.columns.find((c) => c.id === colId)?.cards.find((c) => c.id === cardId);
+    const hidden = card ? hiddenLineCount(card) : 0;
+    const msg = hidden > 0
+      ? `${t('phone.boardView.deleteCardMessage')} ${hiddenLinesLabel(hidden)}`
+      : t('phone.boardView.deleteCardMessage');
+    Alert.alert(t('phone.boardView.deleteCardTitle'), msg, [
       { text: t('phone.boardView.cancel'), style: 'cancel' },
       { text: t('phone.boardView.delete'), style: 'destructive', onPress: () => emit(removeCard(board, colId, cardId)) },
     ]);
@@ -112,9 +131,11 @@ export default function BoardView({ content, onChange }: BoardViewProps) {
   const handleRemoveColumn = useCallback((colId: string) => {
     const col = board.columns.find((c) => c.id === colId);
     if (!col) return;
-    const msg = col.cards.length > 0
+    const hidden = hiddenLineCount(col);
+    const base = col.cards.length > 0
       ? t('phone.boardView.deleteColumnWithCards', { title: col.title, count: col.cards.length })
       : t('phone.boardView.deleteColumnMessage', { title: col.title });
+    const msg = hidden > 0 ? `${base} ${hiddenLinesLabel(hidden)}` : base;
     Alert.alert(t('phone.boardView.deleteColumnTitle'), msg, [
       { text: t('phone.boardView.cancel'), style: 'cancel' },
       { text: t('phone.boardView.delete'), style: 'destructive', onPress: () => emit(removeColumn(board, colId)) },
@@ -194,11 +215,23 @@ export default function BoardView({ content, onChange }: BoardViewProps) {
                       </TouchableOpacity>
                     )}
 
-                    {(card.tags.length > 0 || card.dueDate) && (
+                    {(card.tags.length > 0 || card.dueDate || (card.meta?.length ?? 0) > 0) && (
                       <View style={styles.tagRow}>
                         {card.tags.map((tag) => (
                           <Text key={tag} style={[styles.tag, { color: getTagColor(tag), backgroundColor: getTagColor(tag) + '18' }]}>
                             #{tag}
+                          </Text>
+                        ))}
+                        {/* Annotations other than the due date, such as @estimate(90):
+                            the key and the value as they are written in the file. A
+                            key may be written twice, so the place is part of the key. */}
+                        {(card.meta ?? []).map((meta, i) => (
+                          <Text
+                            key={`${meta.key}-${i}`}
+                            style={[styles.tag, { color: colors.textSecondary, backgroundColor: colors.textMuted + '22' }]}
+                          >
+                            <Text style={{ color: colors.textMuted }}>{meta.value === '' ? meta.key : `${meta.key}: `}</Text>
+                            {meta.value}
                           </Text>
                         ))}
                         {card.dueDate && (

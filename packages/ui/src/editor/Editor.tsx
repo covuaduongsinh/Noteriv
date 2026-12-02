@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useCallback, useState } from "react";
 import { EditorView, keymap, drawSelection } from "@codemirror/view";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -21,6 +21,9 @@ import {
 import { wikilinkAutocompletion, type WikilinkLabel } from "./wikilink-completion";
 import { vimExtension } from "./vim-mode";
 import { linkClickHandler } from "./link-click";
+import { replaceDocument } from "./replace-document";
+import { folding, multipleCursors } from "./editor-extensions";
+import { notePathSetting } from "../markdown/note-path";
 import { prefsCompartment, prefsExtension, type EditorPrefs } from "./editor-prefs";
 import type { AiProviderConfig } from "@noteriv/core";
 import {
@@ -40,6 +43,8 @@ export interface EditorProps {
   adapter?: VaultAdapter | null;
   /** How `[[` suggestions are named; see WikilinkLabel. */
   wikilinkLabel?: WikilinkLabel;
+  /** The full path of the note being edited: a link in it can be a path from its folder. */
+  notePath?: string;
   className?: string;
   focusMode?: boolean;
   /** Fires when the pointer rests over a rendered `.md-wikilink` span — Phase C5 hover preview. */
@@ -53,8 +58,8 @@ export interface EditorProps {
   /** Spell check and tab size, applied live without recreating the editor. Unset keeps CodeMirror's defaults. */
   prefs?: EditorPrefs;
   /**
-   * Handles image files dropped on the editor and returns the markdown to insert at the cursor (or null for
-   * nothing). When absent the editor refuses file drops, as the web app does until attachments exist there.
+   * Handles image files dropped on (or pasted into) the editor and returns the markdown to insert at the cursor (or
+   * null for nothing). When absent the editor refuses file drops, as the web app does until attachments exist there.
    */
   onImageDrop?: (files: File[]) => Promise<string | null>;
   aiProvider?: AiProviderConfig;
@@ -67,6 +72,7 @@ export default function Editor({
   onViewReady,
   adapter = null,
   wikilinkLabel = "name",
+  notePath,
   className = "",
   focusMode = false,
   onWikilinkHover,
@@ -80,6 +86,8 @@ export default function Editor({
 }: EditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const historyConfig = useRef(new Compartment());
+  const [noteSetting] = useState(() => notePathSetting(notePath));
   const onChangeRef = useRef(onChange);
   const onWikilinkHoverRef = useRef(onWikilinkHover);
   const onWikilinkLeaveRef = useRef(onWikilinkLeave);
@@ -114,12 +122,18 @@ export default function Editor({
         ...vimExtension(vimMode),
         prefsCompartment.of(prefsExtension(prefsRef.current)),
         drawSelection(),
+        multipleCursors(),
         closeBrackets(),
-        history(),
+        historyConfig.current.of(history()),
+        noteSetting.extension,
         wikilinkAutocompletion(() => adapterRef.current, wikilinkLabel),
         markdown({ base: markdownLanguage, codeLanguages: languages }),
+        // The properties are edited as values above the note, so the YAML starts folded.
+        folding("inline", { foldProperties: true }),
         syntaxHighlighting(mdHighlightStyle),
         editorTheme,
+        // Note text is set in the text font where the app has one; Source mode is not.
+        EditorView.editorAttributes.of({ class: "cm-prose" }),
         markdownRenderTheme,
         liveMarkdownPlugin,
         mathExtension(),
@@ -165,6 +179,18 @@ export default function Editor({
             const el = (event.target as HTMLElement).closest(".md-wikilink");
             if (el) onWikilinkLeaveRef.current?.();
           },
+          // A pasted picture goes where a dropped one does; any other paste is CodeMirror's.
+          paste(event, view) {
+            const handler = onImageDropRef.current;
+            const files = Array.from(event.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
+            if (!handler || files.length === 0) return false;
+            event.preventDefault();
+            void handler(files).then((insertText) => {
+              if (!insertText || viewRef.current !== view) return;
+              view.dispatch(view.state.replaceSelection(insertText));
+            });
+            return true;
+          },
         }),
         EditorView.lineWrapping,
         inlineEditExtension(),
@@ -187,11 +213,14 @@ export default function Editor({
     if (!viewRef.current) return;
     const current = viewRef.current.state.doc.toString();
     if (current !== content) {
-      viewRef.current.dispatch({
-        changes: { from: 0, to: current.length, insert: content },
-      });
+      replaceDocument(viewRef.current, historyConfig.current, content);
     }
   }, [content]);
+
+  // The same editor shows whichever note's tab is in front.
+  useEffect(() => {
+    if (viewRef.current) noteSetting.set(viewRef.current, notePath);
+  }, [noteSetting, notePath]);
 
   // Apply spell-check / tab-size changes to the live editor without recreating it.
   useEffect(() => {
@@ -271,6 +300,7 @@ export default function Editor({
   return (
     <div
       ref={editorRef}
+      data-note-path={notePath}
       className={`relative h-full overflow-hidden ${className}${isDragOver ? " editor-drop-active" : ""}`}
     >
       {inlineEdit.status !== "idle" && viewRef.current && (

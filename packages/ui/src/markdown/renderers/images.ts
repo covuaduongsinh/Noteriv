@@ -1,4 +1,4 @@
-import type { InlineRenderer, InlineReplacement } from "../types";
+import type { InlineContext, InlineRenderer, InlineReplacement } from "../types";
 import { getLocalImageLoader } from "../vault-hooks";
 
 // Global EditorView reference — set by Editor.tsx
@@ -35,13 +35,17 @@ if (typeof window !== "undefined") attachLightboxListener();
 
 // Cache of loaded images: absolute path → data URL
 const imageCache = new Map<string, string>();
-const loadingPaths = new Set<string>();
+// Loads in flight, shared so that every <img> waiting on a file gets it. A
+// second element for the same file (the editor re-creates them when it
+// re-renders) used to be told "not loaded" and was never tried again.
+const loadingPaths = new Map<string, Promise<string | null>>();
 
-function resolveToAbsPath(src: string): string | null {
+/** `notePath` is the note the source is written in: a source can be a path from its folder. */
+function resolveToAbsPath(src: string, notePath: string | undefined): string | null {
   if (src.startsWith("http://") || src.startsWith("https://") || src.startsWith("data:") || src.startsWith("file://")) {
     return null;
   }
-  return getLocalImageLoader()?.resolve(src) ?? null;
+  return getLocalImageLoader()?.resolve(src, notePath || undefined) ?? null;
 }
 
 function getMime(name: string): string {
@@ -55,23 +59,28 @@ function getMime(name: string): string {
   return mimes[ext] || "image/png";
 }
 
-async function loadLocalImage(absPath: string): Promise<string | null> {
-  if (imageCache.has(absPath)) return imageCache.get(absPath)!;
-  if (loadingPaths.has(absPath)) return null;
-  loadingPaths.add(absPath);
-  try {
-    const loader = getLocalImageLoader();
-    if (!loader) return null;
-    const base64 = await loader.load(absPath);
-    if (!base64) return null;
-    const dataUrl = `data:${getMime(absPath)};base64,${base64}`;
-    imageCache.set(absPath, dataUrl);
-    return dataUrl;
-  } catch {
-    return null;
-  } finally {
-    loadingPaths.delete(absPath);
-  }
+function loadLocalImage(absPath: string): Promise<string | null> {
+  if (imageCache.has(absPath)) return Promise.resolve(imageCache.get(absPath)!);
+  const inFlight = loadingPaths.get(absPath);
+  if (inFlight) return inFlight;
+
+  const load = (async () => {
+    try {
+      const loader = getLocalImageLoader();
+      if (!loader) return null;
+      const base64 = await loader.load(absPath);
+      if (!base64) return null;
+      const dataUrl = `data:${getMime(absPath)};base64,${base64}`;
+      imageCache.set(absPath, dataUrl);
+      return dataUrl;
+    } catch {
+      return null;
+    } finally {
+      loadingPaths.delete(absPath);
+    }
+  })();
+  loadingPaths.set(absPath, load);
+  return load;
 }
 
 function loadPendingImages() {
@@ -228,7 +237,7 @@ export const imageRenderer: InlineRenderer = {
   name: "images",
   priority: 10,
 
-  find(text: string, offset: number): InlineReplacement[] {
+  find(text: string, offset: number, context?: InlineContext): InlineReplacement[] {
     const results: InlineReplacement[] = [];
     // Match ![alt](src), ![alt|WIDTH](src), ![alt|WIDTHxHEIGHT](src)
     const regex = /!\[([^\]]*?)(?:\|(\d+(?:x\d+)?))?\]\(([^)]+)\)/g;
@@ -239,7 +248,7 @@ export const imageRenderer: InlineRenderer = {
       const sizeStr = match[2]; // "300" or "300x200"
       const rawSrc = match[3];
       const fullMatch = match[0];
-      const absPath = resolveToAbsPath(rawSrc);
+      const absPath = resolveToAbsPath(rawSrc, context?.notePath);
 
       let sizeStyle = "";
       if (sizeStr) {

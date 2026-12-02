@@ -109,20 +109,130 @@ function api(remote: Remote, path: string, token: string, options: RequestInit =
   return fetchWithTimeout(`${remote.baseUrl}${prefix}${path}`, { ...options, headers });
 }
 
-async function branch(remote: Remote, token: string): Promise<string> {
-  const project = encodeURIComponent(remote.project);
-  const path = remote.provider === 'gitlab' ? `/projects/${project}` : `/repos/${remote.project}`;
-  const response = await api(remote, path, token);
-  if (!response.ok) throw new Error(`Failed to get repository info: ${response.status}`);
-  return (await response.json()).default_branch ?? 'main';
+/** The server's own words for a refusal, when its answer has any. */
+function serverMessage(body: string): string {
+  try {
+    const parsed = JSON.parse(body);
+    const text = parsed.message ?? parsed.error_description ?? parsed.error;
+    if (typeof text === 'string') return text;
+  } catch {}
+  return body.trim().slice(0, 200);
 }
 
-async function listFiles(remote: Remote, token: string, ref: string): Promise<RemoteFile[]> {
+/** What a refused request most likely means, in words the person holding the phone can act on. */
+export function explainStatus(provider: SyncProvider, status: number, body = ''): string {
+  if (status === 401) return 'the server rejected the token (401). It may be mistyped, expired or revoked.';
+  if (status === 404) return 'repository not found (404). Check the address, and that the token can see this repository.';
+  // GitLab names a scope problem; every other 403 is about what the account may do.
+  if (status === 403 && provider === 'gitlab' && body.includes('insufficient_scope')) {
+    return 'the token is not allowed to do this (403). A GitLab token needs the "api" scope; read_repository and write_repository are not enough for the phone app.';
+  }
+  // GitLab's words for a token whose role may not write to the branch.
+  if (status === 403 && provider === 'gitlab' && body.includes('not allowed to push into this branch')) {
+    return 'the token may not write to this branch (403). Its role is too low, or the branch is protected: give the token the Maintainer role, or allow its role to push under Settings > Repository > Protected branches on GitLab.';
+  }
+  const said = serverMessage(body);
+  if (status === 403) {
+    const role = provider === 'gitlab' ? ' On GitLab, check the role of the token: Guest cannot read a private repository, and writing needs Developer or Maintainer.' : '';
+    return `the server refused this (403${said ? `: ${said}` : ''}). The token or its account may not be allowed to read or change this repository.${role}`;
+  }
+  return `the server answered ${status}${said ? `: ${said}` : ''}.`;
+}
+
+async function refusal(remote: Remote, response: Response): Promise<string> {
+  return explainStatus(remote.provider, response.status, await response.text().catch(() => ''));
+}
+
+function repositoryPath(remote: Remote): string {
+  return remote.provider === 'gitlab' ? `/projects/${encodeURIComponent(remote.project)}` : `/repos/${remote.project}`;
+}
+
+/** The parts of a repository's own description that the app reads (GitLab's project, Gitea's repository). */
+interface RepositoryInfo {
+  default_branch?: string | null;
+  permissions?: {
+    project_access?: { access_level?: number } | null;
+    group_access?: { access_level?: number } | null;
+  } | null;
+}
+
+/** What the server says about the repository itself: its default branch, and what this token may do with it. */
+async function describeRepository(remote: Remote, token: string): Promise<RepositoryInfo> {
+  const response = await api(remote, repositoryPath(remote), token);
+  if (!response.ok) throw new Error(`Could not read the repository: ${await refusal(remote, response)}`);
+  return response.json();
+}
+
+async function branch(remote: Remote, token: string): Promise<string> {
+  return (await describeRepository(remote, token)).default_branch ?? 'main';
+}
+
+const GITLAB_ROLES: Record<number, string> = { 5: 'Minimal Access', 10: 'Guest', 15: 'Planner', 20: 'Reporter', 30: 'Developer', 40: 'Maintainer', 50: 'Owner' };
+
+/** The role a GitLab token has in a project: its own or the one its group gives it, whichever is higher. */
+function gitlabRole(info: RepositoryInfo): number | null {
+  const levels = [info.permissions?.project_access?.access_level, info.permissions?.group_access?.access_level]
+    .filter((level): level is number => typeof level === 'number');
+  return levels.length > 0 ? Math.max(...levels) : null;
+}
+
+/**
+ * What stops a GitLab token from syncing this repository, or null when
+ * nothing does. The "api" scope is not all a token needs. A project or group
+ * access token also has a role, picked when it is created. Guest cannot read
+ * a private repository at all, Reporter reads and cannot write, and Developer
+ * cannot write to a protected branch, which the default branch is unless
+ * someone changed that. Every one of them can read the project's
+ * description, so before this check they all "connected" and then failed on
+ * every sync (issue 51).
+ *
+ * GitLab answers the question itself: a branch says whether this token may
+ * push to it. A repository with no commits has no branch to ask, so there
+ * only a role that can never write is turned away.
+ */
+async function gitlabAccessProblem(remote: Remote, token: string, info: RepositoryInfo, ref: string): Promise<string | null> {
+  const level = gitlabRole(info);
+  const role = level === null ? null : GITLAB_ROLES[level] ?? null;
+  const needs = 'Syncing needs the Maintainer role (Developer is enough when the branch is not protected). For a project or group access token the role is chosen when the token is created.';
+  const response = await api(remote, `${repositoryPath(remote)}/repository/branches/${encodeURIComponent(ref)}`, token);
+  if (response.status === 403) {
+    return `This token may not read the files in this repository.${role ? ` It has the ${role} role.` : ''} ${needs}`;
+  }
+  const readOnly = `This token may read this repository but not write to ${response.ok ? `its branch "${ref}"` : 'it'}, so notes from the phone could not be saved there.`;
+  if (response.ok) {
+    const found = await response.json();
+    if (found.can_push !== false) return null;
+    if (level !== null && level >= 30 && found.protected) {
+      return `${readOnly} The branch is protected and the token has the ${role} role: use a token with the Maintainer role, or allow ${role}s to push under Settings > Repository > Protected branches on GitLab.`;
+    }
+    return `${readOnly}${role ? ` It has the ${role} role.` : ''} ${needs}`;
+  }
+  if (level !== null && level < 30) return `${readOnly} It has the ${role ?? 'a low'} role. ${needs}`;
+  return null;
+}
+
+/**
+ * A tree request fails the same way for a repository that has no commits yet,
+ * for a branch that is not there, and for a repository that is gone (GitLab:
+ * 404 for all three; Gitea: "sha not found"). Only the first may be read as
+ * "no files", so ask the repository itself which one it is.
+ */
+async function missingTree(remote: Remote, token: string, ref: string): Promise<null> {
+  const response = await api(remote, repositoryPath(remote), token);
+  if (!response.ok) throw new Error(`Failed to get repository tree: ${await refusal(remote, response)}`);
+  const info = await response.json();
+  if (remote.provider === 'gitlab' ? info.empty_repo === true : info.empty === true) return null;
+  throw new Error(`Failed to get repository tree: the repository has no branch "${ref}". Disconnect it and connect it again in Settings, so the app picks up its default branch.`);
+}
+
+/** The files on the remote, or null when the repository has no commits yet. */
+async function listFiles(remote: Remote, token: string, ref: string): Promise<RemoteFile[] | null> {
   if (remote.provider === 'gitlab') {
     const files: RemoteFile[] = [];
     for (let page = 1; ; page++) {
       const response = await api(remote, `/projects/${encodeURIComponent(remote.project)}/repository/tree?ref=${encodeURIComponent(ref)}&recursive=true&per_page=100&page=${page}`, token);
-      if (!response.ok) throw new Error(`Failed to get repository tree: ${response.status}`);
+      if (response.status === 404 && page === 1) return missingTree(remote, token, ref);
+      if (!response.ok) throw new Error(`Failed to get repository tree: ${await refusal(remote, response)}`);
       const items = await response.json();
       files.push(...items.filter((item: { type: string }) => item.type === 'blob').map((item: { path: string; id: string }) => ({ path: item.path, sha: item.id })));
       if (items.length < 100) break;
@@ -134,7 +244,8 @@ async function listFiles(remote: Remote, token: string, ref: string): Promise<Re
   const files: RemoteFile[] = [];
   for (let page = 1; page <= 200; page++) {
     const response = await api(remote, `/repos/${remote.project}/git/trees/${encodeURIComponent(ref)}?recursive=1&per_page=1000&page=${page}`, token);
-    if (!response.ok) throw new Error(`Failed to get repository tree: ${response.status}`);
+    if (page === 1 && (response.status === 404 || response.status === 400)) return missingTree(remote, token, ref);
+    if (!response.ok) throw new Error(`Failed to get repository tree: ${await refusal(remote, response)}`);
     const data = await response.json();
     const items: { type: string; path: string; sha: string }[] = data.tree ?? [];
     files.push(...items.filter((item) => item.type === 'blob').map((item) => ({ path: item.path, sha: item.sha })));
@@ -185,7 +296,7 @@ async function writeRemoteFile(remote: Remote, token: string, ref: string, path:
       method: sha ? 'PUT' : 'POST',
       body: JSON.stringify({ branch: ref, content, commit_message: message, encoding: 'text', ...(lastCommit ? { last_commit_id: lastCommit } : {}) }),
     });
-    if (!response.ok) throw new Error(`Failed to write file ${path}: ${response.status} ${await response.text()}`);
+    if (!response.ok) throw new Error(`Failed to write file ${path}: ${await refusal(remote, response)}`);
     return;
   }
   // Gitea/Forgejo create with POST and update with PUT (which requires the sha).
@@ -193,7 +304,61 @@ async function writeRemoteFile(remote: Remote, token: string, ref: string, path:
     method: sha ? 'PUT' : 'POST',
     body: JSON.stringify({ branch: ref, content: encodeBase64(content), message, ...(sha ? { sha } : {}) }),
   });
-  if (!response.ok) throw new Error(`Failed to write file ${path}: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw new Error(`Failed to write file ${path}: ${await refusal(remote, response)}`);
+}
+
+export type RemoteCheck = { ok: true; branch: string } | { ok: false; problem: string };
+
+/**
+ * Asks the server about a GitLab or Gitea/Forgejo repository before anything
+ * is saved. A remote that works comes back with its default branch, which is
+ * the one to sync (not every repository calls it "main"). One that does not
+ * comes back with what is wrong in a sentence. Without this a wrong address, a
+ * wrong token, a token with too little scope and a token with too low a role
+ * all looked the same: "connected", and nothing synced.
+ */
+export async function checkRemote(remoteUrl: string, token: string, hint?: SyncProvider): Promise<RemoteCheck> {
+  const no = (problem: string): RemoteCheck => ({ ok: false, problem });
+  if (hint === 'github' || detectProvider(remoteUrl) === 'github') return no('This is a GitHub address. Use "Connect GitHub" for it.');
+  const remote = parseRemote(remoteUrl, hint);
+  if (!remote) return no('That does not look like a repository address. Use the HTTPS clone URL, for example https://gitlab.com/you/notes.git');
+  try {
+    if (remote.provider === 'gitlab') {
+      // Any GitLab token may read its own description, whatever its scopes.
+      const self = await api(remote, '/personal_access_tokens/self', token);
+      if (self.status === 401) return no(`Could not sign in: ${explainStatus('gitlab', 401)}`);
+      if (self.ok) {
+        const info = await self.json();
+        if (!info.granular && Array.isArray(info.scopes) && !info.scopes.includes('api')) {
+          return no(`This token has the scope${info.scopes.length === 1 ? '' : 's'} ${info.scopes.join(', ')}. The phone app talks to the GitLab API and needs a token with the "api" scope.`);
+        }
+      }
+    }
+    const info = await describeRepository(remote, token);
+    const ref = info.default_branch ?? 'main';
+    if (remote.provider === 'gitlab') {
+      const problem = await gitlabAccessProblem(remote, token, info, ref);
+      if (problem) return no(problem);
+    }
+    return { ok: true, branch: ref };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith('Could not read the repository')) return no(message);
+    const plainHttp = remote.baseUrl.startsWith('http://') ? ' The address should start with https://.' : '';
+    return no(`Could not reach ${remote.baseUrl} (${message}).${plainHttp} Check the address and the connection. If the server uses a certificate from a private authority, install that CA certificate on the phone first.`);
+  }
+}
+
+/**
+ * One line for the sync status row. With errors it leads with the first one
+ * in full, because a bare count ("Errors: 2") gave nothing to act on.
+ */
+export function describeResult(result: SyncResult): string {
+  const counts = `Pulled: ${result.pulled}, Pushed: ${result.pushed}`;
+  if (result.errors.length === 0) return counts;
+  const first = result.errors[0].replace(/^(Pull|Push) failed: /, '').replace(/\.$/, '');
+  const more = result.errors.length > 1 ? ` (and ${result.errors.length - 1} more)` : '';
+  return `Sync failed: ${first}${more}. ${counts}`;
 }
 
 const markdown = (path: string) => /\.(md|markdown)$/i.test(path) && !path.startsWith('.noteriv/');
@@ -226,7 +391,11 @@ async function pullOnce(vaultPath: string, token: string, remoteUrl: string, bra
     const ref = branchName || await branch(remote, token);
     const base = await loadSyncBase(vaultPath, remoteUrl, branchName);
     const shas = await loadSyncShas(vaultPath, remoteUrl, branchName);
-    const files = (await listFiles(remote, token, ref)).filter((file) => markdown(file.path));
+    const listed = await listFiles(remote, token, ref);
+    // A repository with no commits has nothing to give and has deleted nothing:
+    // leave every local note alone and let push fill it.
+    if (listed === null) return result;
+    const files = listed.filter((file) => markdown(file.path));
     const paths = new Set(files.map((file) => file.path));
     // Apply remote deletions only to notes that haven't changed here since the last sync.
     for (const file of await FS.listAllMarkdownFiles(vaultPath)) {
@@ -287,9 +456,12 @@ async function pushOnce(vaultPath: string, token: string, remoteUrl: string, bra
   const result: SyncResult = { pulled: 0, pushed: 0, errors: [] };
   try {
     const ref = branchName || await branch(remote, token);
-    const base = await loadSyncBase(vaultPath, remoteUrl, branchName);
-    const shas = await loadSyncShas(vaultPath, remoteUrl, branchName);
-    const files = new Map((await listFiles(remote, token, ref)).map((file) => [file.path, file]));
+    const tree = await listFiles(remote, token, ref);
+    // As in pull and on GitHub: a repository with no commits (null; new, or made again under the same address)
+    // shares no history with this device, so every note here is uploaded.
+    const base = tree ? await loadSyncBase(vaultPath, remoteUrl, branchName) : {};
+    const shas = tree ? await loadSyncShas(vaultPath, remoteUrl, branchName) : {};
+    const files = new Map((tree ?? []).map((file) => [file.path, file]));
     const localFiles = await FS.listAllMarkdownFiles(vaultPath);
     for (const file of localFiles) {
       const path = vaultRelativePath(vaultPath, file.filePath);

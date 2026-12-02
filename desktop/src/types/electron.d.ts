@@ -2,6 +2,9 @@ interface FileEntry {
   name: string;
   path: string;
   isDirectory: boolean;
+  /** Modified and created, in milliseconds. */
+  mtime?: number;
+  ctime?: number;
 }
 
 interface Vault {
@@ -71,6 +74,12 @@ interface ElectronAPI {
   windowMinimize: () => Promise<void>;
   windowMaximize: () => Promise<boolean>;
   windowClose: () => Promise<void>;
+  /** What a command line, a second launch or a noteriv:// link asked for since the last call. */
+  takeAppRequests: () => Promise<import("@/lib/app-requests").AppRequest[]>;
+  /** Called when a request is waiting to be taken. */
+  onAppRequest: (callback: () => void) => () => void;
+  /** Open a note in a window of its own. Rejects with a sentence when it cannot. */
+  openPopout: (path: string) => Promise<void>;
   windowIsMaximized: () => Promise<boolean>;
   windowSetTitle: (title: string) => Promise<void>;
   getPlatform: () => Promise<string>;
@@ -92,9 +101,38 @@ interface ElectronAPI {
 
   // File system
   readFile: (filePath: string) => Promise<string | null>;
+  readTextFile: (filePath: string) => Promise<string>;
   readBinaryFile: (filePath: string) => Promise<string | null>;
   writeFile: (filePath: string, content: string) => Promise<boolean>;
+  writeFileGuarded: (filePath: string, content: string, baseHash: string) => Promise<{
+    status: "written" | "conflict" | "error";
+    message?: string;
+  }>;
   readDir: (dirPath: string) => Promise<FileEntry[]>;
+  /**
+   * Rename or move a file or folder and rewrite the links to it across the
+   * vault. `open` lists the notes open in the app, with their unsaved text.
+   */
+  renameUpdatingLinks: (
+    vaultPath: string,
+    oldPath: string,
+    newPath: string,
+    open: { path: string; unsaved: string | null }[]
+  ) => Promise<import("@/lib/link-updates").RenameLinksResult>;
+  /** Move a file or folder to the system's trash. Rejects with the reason if it cannot. */
+  trashSystem: (path: string) => Promise<void>;
+  /** Every file in the vault, as paths inside it with "/" between folders. */
+  listVaultFiles: (dir: string) => Promise<string[]>;
+  /** Search the vault. The query language is described in `src-tauri/src/search.rs`. */
+  searchVault: (
+    dir: string,
+    query: string,
+    options?: { caseSensitive?: boolean; sort?: import("@/lib/vault-search").SearchSort; exclude?: string[] }
+  ) => Promise<import("@/lib/vault-search").VaultSearchResult>;
+  /** Import notes exported from another app. The source must have been picked with showOpenDialog. */
+  importNotes: (args: import("@/lib/importers").ImportRequest) => Promise<import("@/lib/importers").ImportOutcome>;
+  /** Every note's frontmatter, tags, links and file details, in listing order. */
+  vaultIndex: (dir: string) => Promise<import("@/lib/vault-index").RawNoteMeta[]>;
   createFile: (filePath: string) => Promise<boolean>;
   deleteFile: (filePath: string) => Promise<boolean>;
   deleteDir: (dirPath: string) => Promise<boolean>;
@@ -102,6 +140,23 @@ interface ElectronAPI {
   createDir: (dirPath: string) => Promise<boolean>;
   copyFile: (src: string, dest: string) => Promise<boolean>;
   writeBinaryFile: (filePath: string, base64: string) => Promise<boolean>;
+  applyKnowledgeChange: (change: {
+    vaultId: string;
+    vaultPath: string;
+    targetPath: string;
+    kind: "create" | "update";
+    baseHash: string | null;
+    content: string;
+  }) => Promise<{
+    status: "written" | "conflict" | "error";
+    absolutePath: string;
+    message?: string;
+  }>;
+  listKnowledgeFiles: (dirPath: string) => Promise<Array<{
+    filePath: string;
+    fileName: string;
+    relativePath: string;
+  }>>;
 
   // Vault management
   getConfig: () => Promise<AppConfig>;
@@ -162,14 +217,41 @@ interface ElectronAPI {
   // Vault file watcher
   onVaultChanged: (callback: (filePath: string) => void) => () => void;
 
+  /**
+   * What is on the clipboard, for a paste event that arrived with nothing in
+   * it, as it does on Linux with WebKitGTK 2.50 when the clipboard holds a
+   * picture: the text if there is any, else the picture as base64 PNG.
+   * Answered once, and only right after the paste keys were pressed in this
+   * window; otherwise, and on other systems, the answer is null.
+   */
+  takeClipboardPaste?: () => Promise<{ text: string } | { image: string } | null>;
+
+  /**
+   * Files dragged onto this window from outside the app. On Linux and macOS
+   * the app takes these drops itself, so the page gets no "drop" event for
+   * them. `paths` comes with "enter" and "drop"; `x` and `y` are in the
+   * platform's own units (`dropPoint` in `lib/image-insert.ts` turns them
+   * into page coordinates). On Windows nothing is reported: the page gets
+   * the "drop" event itself (`lib/outside-drops.ts`).
+   */
+  onFileDrag?: (
+    callback: (event: { type: "enter" | "over" | "drop" | "leave"; paths: string[]; x: number; y: number }) => void
+  ) => () => void;
+
   // Web Clipper
   clipperGetPort: () => Promise<number>;
   clipperSetEnabled: (enabled: boolean) => Promise<void>;
   onClipperClipped: (callback: (filePath: string) => void) => () => void;
 
+  // Web reader
+  /** Fetch a web page's HTML for the reader. A failure is a result with `ok` false, not a rejection. */
+  webFetchPage: (url: string) => Promise<import("@/lib/web-reader").WebPage>;
+
   // Updater
-  updaterCheck: () => Promise<{ available: boolean; version?: string; releaseDate?: string; releaseNotes?: string; error?: string }>;
-  updaterDownload: () => Promise<boolean>;
+  /** `canInstall` is false for a copy that cannot replace itself (a .deb, an .rpm, a build from source). */
+  updaterCheck: () => Promise<{ available: boolean; version?: string; releaseDate?: string; releaseNotes?: string; error?: string; canInstall?: boolean }>;
+  /** Downloads the update and installs it. `error` says why when it could not. */
+  updaterDownload: () => Promise<{ ok: boolean; error?: string }>;
   updaterInstall: () => Promise<void>;
   updaterGetVersion: () => Promise<string>;
   updaterIsManaged: () => Promise<boolean>;
@@ -180,8 +262,17 @@ interface ElectronAPI {
   onUpdaterError: (callback: (data: { message: string }) => void) => () => void;
 
   // Sync providers (folder, webdav, s3)
-  syncProviderSync: (vaultPath: string, providerType: string, config: Record<string, any>) => Promise<{ pushed: number; pulled: number }>;
-  syncProviderTest: (providerType: string, config: Record<string, any>) => Promise<{ ok: boolean; error?: string }>;
+  syncProviderSync: (vaultPath: string, providerType: string, config: Record<string, any>) => Promise<{
+    pushed: number;
+    pulled: number;
+    deleted: number;
+    conflicts: number;
+    /** One entry per conflict. `copyPath` is null when the copy is not in the vault. */
+    conflictCopies: { note: string; copy: string; copyPath: string | null }[];
+    /** Set when some files could not be synced; the rest of the result still stands. */
+    error: string | null;
+  }>;
+  syncProviderTest: (providerType: string, config: Record<string, any>, vaultPath?: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Search / file listing
   searchInFiles: (dir: string, query: string) => Promise<{
@@ -215,4 +306,6 @@ interface ElectronAPI {
 // Extend Window with electronAPI
 interface Window {
   electronAPI: ElectronAPI;
+  /** Set by the backend in a pop-out window: the note that window shows. */
+  __NOTERIV_POPOUT__?: { path: string };
 }

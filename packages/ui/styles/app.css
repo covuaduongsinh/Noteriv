@@ -9206,6 +9206,43 @@ body {
   opacity: 0.4;
 }
 
+/* A command row is a div, so the pin inside it can be a real button. */
+.cmd-row {
+  cursor: pointer;
+}
+
+.cmd-pin {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 8px;
+  color: var(--text-muted);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.cmd-row:hover .cmd-pin,
+.palette-item-active .cmd-pin,
+.cmd-pin-on,
+.cmd-pin:focus-visible {
+  opacity: 1;
+}
+
+.cmd-pin:hover,
+.cmd-pin-on {
+  color: var(--accent);
+}
+
+.cmd-pin:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
 /* Audio clips (`![Audio](…)`, recorder output) */
 .md-audio-wrapper {
   display: inline-block;

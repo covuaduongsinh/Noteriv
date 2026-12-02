@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import Sidebar from "@/components/Sidebar";
 import TitleBar from "@/components/TitleBar";
@@ -61,6 +61,29 @@ import { isImageFile } from "@/lib/attachment-utils";
 import { trashFile, cleanupOldTrash } from "@/lib/trash-utils";
 import { insertTocPlaceholder, generateTocBlock, updateTocBlocks, hasTocBlock } from "@noteriv/core/toc-utils";
 import { insertAtCursor } from "@noteriv/ui/editor/editor-commands";
+import { addText, freeNoteName, headingLine, linkWriteQuestion, type AppRequest } from "@/lib/app-requests";
+import { fromVaultRelative, toVaultRelative } from "@/lib/vault-paths";
+import { ancestorFoldersOf, childPath, fileNameOf, listedPath, listedPaths, noteTitleOf, parentFolderOf, pathAfterRename, siblingPath } from "@/lib/file-path";
+import { NEW_BASE, isBaseFile } from "@/lib/bases-data";
+import {
+  EMPTY_LAYOUTS,
+  fromStoredLayout,
+  parseLayouts,
+  putLayout,
+  removeLayout,
+  renameLayout,
+  serializeLayouts,
+  toStoredLayout,
+  type Layout,
+  type LayoutStore,
+} from "@/lib/workspaces";
+import ConfirmDialogHost, { confirmDialog } from "@/components/ConfirmDialog";
+import { pageTakesOutsideDrops, refuseStrayDrops } from "@/lib/outside-drops";
+import { newNoteFolder, nextTimestampName } from "@/lib/file-list";
+import { setLinkPrefs, setVaultPrefs } from "@/lib/vault-prefs";
+import { invalidateVaultIndex } from "@/lib/vault-index";
+import { unfoldAll } from "@codemirror/language";
+import { foldAllHeadingsAndLists } from "@/lib/editor-extensions";
 import {
   HotkeyBinding,
   HotkeyAction,
@@ -68,6 +91,8 @@ import {
   matchesHotkey,
   mergeHotkeys,
   hotkeysToPersist,
+  EDITOR_NATIVE_ACTIONS,
+  setActiveHotkeys,
 } from "@/lib/hotkeys";
 import {
   AppSettings,
@@ -76,6 +101,16 @@ import {
   applySettings,
   formatCommitMessage,
 } from "@/lib/settings";
+import { autoSyncApplies, providerConfig } from "@/lib/sync-providers";
+import {
+  pickVaultSync,
+  settingsToStore,
+  vaultSyncFrom,
+  withVaultSync,
+  type VaultSyncSettings,
+} from "@/lib/vault-sync-settings";
+import { addConflicts, conflictsFor, dismissConflicts, removeConflictCopy, splitPath, type SyncConflict } from "@/lib/sync-conflicts";
+import SyncConflictNotice from "@/components/SyncConflictNotice";
 import {
   wrapSelection,
   insertLink as editorInsertLink,
@@ -86,13 +121,25 @@ import {
   insertTaskList as editorInsertTaskList,
   insertTable as editorInsertTable,
 } from "@noteriv/ui/editor/editor-commands";
-import { toggleBookmark, isBookmarked } from "@noteriv/core/bookmark-utils";
+import {
+  EMPTY_BOOKMARKS,
+  parseBookmarks,
+  removeBookmarkPaths,
+  renameBookmarkPaths,
+  serializeBookmarks,
+  toggleBookmarkItem,
+  type BookmarkStore,
+} from "@/lib/bookmarks";
 import { getRandomNote } from "@/lib/random-note";
 import { saveSnapshot } from "@/lib/file-recovery";
 import { DesktopPluginStore, PLUGIN_APP_VERSION, toSandboxRecord, type DesktopPlugin } from "@/lib/plugin-api";
 import { useSandboxPluginHost, type EditorSnapshot } from "@noteriv/ui/plugins/sandbox";
 import { BUILT_IN_THEMES, applyTheme, loadCustomThemes } from "@/lib/theme-utils";
 import { loadSnippets, refreshSnippets, type CSSSnippet } from "@/lib/css-snippets";
+import { hashContent } from "@/lib/knowledge/knowledge-service";
+import { sameText, withLineEndingsOf } from "@/lib/line-endings";
+import { relativePathFromVault } from "@/lib/knowledge/path-safety";
+import type { KnowledgeSourcePreset } from "@/components/KnowledgeIngest";
 import type { EditorView } from "@codemirror/view";
 
 // Dialogs opened on demand (and the first-run wizard): loaded when first shown.
@@ -117,6 +164,12 @@ const FormattingToolbar = dynamic(() => import("@noteriv/ui/editor").then((m) =>
 const ImageViewer = dynamic(() => import("@/components/ImageViewer"), { ssr: false });
 /** PDFs open in a tab of their own, shown by a core plugin's attachment viewer (the PDF viewer, since 2.5c). */
 const isPdfFile = (path: string) => /\.pdf$/i.test(path);
+// The pop-out holds an editor, which cannot be loaded where there is no page to draw on.
+const PopoutNote = dynamic(() => import("@/components/PopoutNote"), { ssr: false });
+const WebViewer = dynamic(() => import("@/components/WebViewer"), { ssr: false });
+const BaseView = dynamic(() => import("@/components/BaseView"), { ssr: false });
+const WorkspacesModal = dynamic(() => import("@/components/WorkspacesModal"), { ssr: false });
+const KnowledgeIngest = dynamic(() => import("@/components/KnowledgeIngest"), { ssr: false });
 
 type ViewMode = "live" | "source" | "view";
 type AppState = "loading" | "setup" | "app";
@@ -127,10 +180,97 @@ interface TabState {
   savedContent: string;
   // Non-markdown tabs render a dedicated view instead of the text editor.
   // Absent = a normal markdown note.
-  kind?: "pdf" | "image";
+  kind?: "pdf" | "image" | "base";
+  externalConflict?: boolean;
 }
 
-export default function Home() {
+function pathIdentity(filePath: string, platform: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  return platform === "win32" ? normalized.toLocaleLowerCase() : normalized;
+}
+
+/**
+ * The text to write for a tab: `content` with the line endings its file has.
+ * The editor holds every note with "\n", so a note that came with "\r\n"
+ * is given those back, and only the lines that were edited change on disk.
+ */
+function textForDisk(tab: TabState, content: string): string {
+  return withLineEndingsOf(content, tab.savedContent);
+}
+
+/**
+ * Write a tab's text, unless its file is no longer what the tab was loaded
+ * from. `written` is what went to disk, which is what the tab is saved as.
+ */
+async function writeTabGuarded(tab: TabState, content: string) {
+  const written = textForDisk(tab, content);
+  const baseHash = await hashContent(tab.savedContent);
+  const result = await window.electronAPI.writeFileGuarded(tab.filePath, written, baseHash);
+  return { ...result, written };
+}
+
+/**
+ * True when a tab holds something its file does not. Line endings do not
+ * count: `savedContent` is the file as it is on disk and `content` is the
+ * editor's text, which has "\n" for every line break.
+ */
+function isTabDirty(tab: TabState): boolean {
+  return !sameText(tab.content, tab.savedContent);
+}
+
+// Closing a tab drops its unsaved edits, so check with the user first.
+function confirmDiscardUnsaved(closing: TabState[]): Promise<boolean> {
+  const dirty = closing.filter(isTabDirty);
+  if (dirty.length === 0) return Promise.resolve(true);
+  const name = (tab: TabState) => tab.filePath.split(/[\\/]/).pop() || tab.filePath;
+  return confirmDialog(dirty.length === 1
+    ? {
+        title: `Close "${name(dirty[0])}" without saving?`,
+        message: "Your unsaved changes will be lost.",
+        confirmLabel: "Discard Changes",
+        danger: true,
+      }
+    : {
+        title: `Close ${dirty.length} tabs without saving?`,
+        message: `Unsaved changes in ${dirty.map(name).join(", ")} will be lost.`,
+        confirmLabel: "Discard Changes",
+        danger: true,
+      });
+}
+
+const neverChanges = () => () => {};
+
+/**
+ * The page is the whole app in the main window, and one note in a pop-out
+ * window. Which it is cannot be known until the page is running, so nothing
+ * is drawn before then.
+ */
+export default function Page() {
+  const popout = useSyncExternalStore<string | null | undefined>(
+    neverChanges,
+    () => window.__NOTERIV_POPOUT__?.path ?? null,
+    () => undefined
+  );
+
+  // Where the page is handed files dragged in from outside (Windows), one
+  // let go where nothing takes it would be opened in place of the app.
+  useEffect(() => {
+    let stop = () => {};
+    let gone = false;
+    window.electronAPI?.getPlatform?.().then((platform) => {
+      if (!gone && pageTakesOutsideDrops(platform)) stop = refuseStrayDrops();
+    }).catch(() => {});
+    return () => {
+      gone = true;
+      stop();
+    };
+  }, []);
+
+  if (popout === undefined) return null;
+  return popout ? <PopoutNote initialPath={popout} /> : <Home />;
+}
+
+function Home() {
   useLocale(); // re-render on a language change (labels passed to shared panels)
   const [appState, setAppState] = useState<AppState>("loading");
   const [showSetupWizard, setShowSetupWizard] = useState(false);
@@ -150,7 +290,13 @@ export default function Home() {
   // UI
   const [viewMode, setViewMode] = useState<ViewMode>("live");
   const [fileViewModes, setFileViewModes] = useState<Record<string, ViewMode>>({});
-  const [editorContextMenu, setEditorContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [editorContextMenu, setEditorContextMenu] = useState<{
+    x: number;
+    y: number;
+    hasSelection: boolean;
+    noteSource: KnowledgeSourcePreset | null;
+    selectionSource: KnowledgeSourcePreset | null;
+  } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(250);
   const [sidebarRefresh, setSidebarRefresh] = useState(0);
@@ -202,13 +348,19 @@ export default function Home() {
   }, []);
 
   const [showOutline, setShowOutline] = useState(false);
+  // A file the file list should scroll to.
+  const [revealFile, setRevealFile] = useState<{ path: string; tick: number } | null>(null);
   const [showBacklinks, setShowBacklinks] = useState(false);
   const [showOutgoing, setShowOutgoing] = useState(false);
   const [showProperties, setShowProperties] = useState(false);
   const [showTagPane, setShowTagPane] = useState(false);
   const [showFileRecovery, setShowFileRecovery] = useState(false);
   const [showAttachments, setShowAttachments] = useState(false);
-  const [bookmarks, setBookmarks] = useState<string[]>([]);
+  const [bookmarks, setBookmarks] = useState<BookmarkStore>(EMPTY_BOOKMARKS);
+  // The vault whose bookmarks are loaded: nothing is written back before then.
+  const bookmarksLoadedFor = useRef<string | null>(null);
+  // The bookmarks file as it is on disk (null when there is none yet).
+  const bookmarksOnDisk = useRef<string | null>(null);
   const activeVaultPath = activeVault?.path ?? "";
   const vaultAdapter = useMemo(
     () => (activeVaultPath ? createDesktopVaultAdapter(activeVaultPath) : null),
@@ -256,10 +408,17 @@ export default function Home() {
     [activeVaultPath]
   );
   const bookmarkedNotes = useMemo(
-    () => bookmarks.map((p) => refFromAbsolutePath(activeVaultPath, p)),
+    // The shared panel lists notes; folders, searches and headings bookmarked elsewhere stay in the file untouched.
+    () => bookmarks.items.filter((b) => b.kind === "file").map((b) => refFromAbsolutePath(activeVaultPath, b.target)),
     [bookmarks, activeVaultPath]
   );
   const [frontmatterCollapsed, setFrontmatterCollapsed] = useState(true);
+  // Saved layouts ("workspaces") of the vault, from .noteriv/workspaces.json.
+  const [layoutStore, setLayoutStore] = useState<LayoutStore>(EMPTY_LAYOUTS);
+  const layoutsLoadedFor = useRef<string | null>(null);
+  const [showWorkspaces, setShowWorkspaces] = useState(false);
+  // Counts up when the vault's own settings files may have changed on disk, so they are read again.
+  const [vaultFilesTick, setVaultFilesTick] = useState(0);
 
   // Ecosystem
   const [showPluginManager, setShowPluginManager] = useState(false);
@@ -271,12 +430,18 @@ export default function Home() {
   const [showPublish, setShowPublish] = useState(false);
   const [showTrash, setShowTrash] = useState(false);
   const [pinnedTabs, setPinnedTabs] = useState<Set<string>>(new Set());
+  const [showKnowledgeIngest, setShowKnowledgeIngest] = useState(false);
+  const [knowledgeSource, setKnowledgeSource] = useState<KnowledgeSourcePreset | null>(null);
   const [recentCommands, setRecentCommands] = useState<HotkeyAction[]>([]);
   const [communityPlugins, setCommunityPlugins] = useState<DesktopPlugin[]>([]);
   const [cssSnippets, setCSSSnippets] = useState<CSSSnippet[]>([]);
 
   // Editor view ref (for formatting commands)
   const editorViewRef = useRef<EditorView | null>(null);
+  const splitEditorViewRef = useRef<EditorView | null>(null);
+  // The read-only view gets its own ref: formatting commands write through
+  // editorViewRef and must never reach it.
+  const readViewRef = useRef<EditorView | null>(null);
   const contentRef = useRef<string>("");
   const activeTabRef = useRef<string | null>(null);
 
@@ -294,19 +459,42 @@ export default function Home() {
   }, [linkNotice]);
   /** Community plugin sidebar panel shown in place of the file tree (`<pluginDbId>:<panelId>`), as on the web. */
   const [activePluginPanel, setActivePluginPanel] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  // A short message in the status bar, such as how many links a rename updated.
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const statusNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showStatusNote = useCallback((message: string) => {
+    if (statusNoteTimerRef.current) clearTimeout(statusNoteTimerRef.current);
+    setStatusNote(message);
+    statusNoteTimerRef.current = setTimeout(() => setStatusNote(null), 8000);
+  }, []);
+  // Notes that sync kept two versions of, until the notice is dismissed.
+  const [syncConflicts, setSyncConflicts] = useState<SyncConflict[]>([]);
   const [gitChanges, setGitChanges] = useState(0);
+  const syncInFlightRef = useRef(false);
 
   // Hotkeys
   const [hotkeys, setHotkeys] = useState<HotkeyBinding[]>(DEFAULT_HOTKEYS.map((d) => ({ ...d })));
 
-  // App settings
-  const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS });
+  // App settings, as the settings file has them. Where a vault syncs to is
+  // kept for each vault, so `settings`, which is what everything reads, has
+  // the open vault's sync settings in it, and "no sync" until those are read.
+  // See `vault-sync-settings.ts`.
+  const [appSettings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS });
+  const [vaultSync, setVaultSync] = useState<{ vaultId: string; sync: VaultSyncSettings } | null>(null);
+  const activeVaultId = activeVault?.id ?? null;
+  // The vault whose sync settings are the ones in `settings`, when there is one.
+  const syncVaultId = vaultSync && vaultSync.vaultId === activeVaultId ? activeVaultId : null;
+  const settings = useMemo(
+    () => withVaultSync(appSettings, vaultSync && vaultSync.vaultId === activeVaultId ? vaultSync.sync : null),
+    [appSettings, vaultSync, activeVaultId]
+  );
 
   // Timers
   const autoSaveRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const gitPushRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const workspaceSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settingsRef = useRef(settings);
+  const syncVaultIdRef = useRef(syncVaultId);
   const sidebarCollapsedRef = useRef(sidebarCollapsed);
   const manualSidebarCollapsedRef = useRef(sidebarCollapsed);
   const responsiveSidebarRef = useRef(false);
@@ -315,6 +503,26 @@ export default function Home() {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    syncVaultIdRef.current = syncVaultId;
+  }, [syncVaultId]);
+
+  // Read the open vault's sync settings. A vault that was just switched to
+  // does not sync until its own are in hand: the last vault's are not used.
+  useEffect(() => {
+    if (!activeVaultId || !window.electronAPI) return;
+    let cancelled = false;
+    window.electronAPI
+      .loadSettings()
+      .then((stored) => {
+        if (!cancelled) setVaultSync({ vaultId: activeVaultId, sync: vaultSyncFrom(stored, activeVaultId) });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVaultId]);
 
   useEffect(() => {
     sidebarCollapsedRef.current = sidebarCollapsed;
@@ -329,7 +537,7 @@ export default function Home() {
   // Dedicated views are driven by the active tab's kind, so they live in the
   // tab strip and own the title bar / export the same way notes do.
   const content = currentTab?.content || "";
-  const isDirty = currentTab ? currentTab.content !== currentTab.savedContent : false;
+  const isDirty = currentTab ? isTabDirty(currentTab) : false;
 
   useEffect(() => {
     const title = activeTab ? `${activeTab} - Noteriv` : activeVault ? `${activeVault.path} - Noteriv` : "Noteriv";
@@ -392,10 +600,20 @@ export default function Home() {
     activeTabRef.current = activeTab;
   });
 
+  // The web page reader: the address it shows ("" while it waits for one)
+  // and the tab it was opened over. It shows only while that tab is in
+  // front, so choosing another tab puts the notes back.
+  const [webReader, setWebReader] = useState<{ url: string; tab: string | null } | null>(null);
+  const webReaderUrl = webReader && webReader.tab === activeTab ? webReader.url : null;
+  const setWebReaderUrl = useCallback((url: string | null) => {
+    setWebReader(url === null ? null : { url, tab: activeTabRef.current });
+  }, []);
+  const openLinksInReaderRef = useRef(false);
+
   const tabInfos = tabs.map((t) => ({
     filePath: t.filePath,
-    name: baseName(t.filePath).replace(/\.(md|markdown)$/i, "") || "Untitled",
-    isDirty: t.content !== t.savedContent,
+    name: noteTitleOf(t.filePath) || "Untitled",
+    isDirty: isTabDirty(t),
   }));
 
   // ============================================================
@@ -429,6 +647,28 @@ export default function Home() {
     if (appState === "app") debounceSaveWorkspace();
   }, [appState, tabs.length, activeTab, expandedFolders, sidebarCollapsed, sidebarWidth, viewMode, fileOrder, fileViewModes, pinnedTabs, debounceSaveWorkspace]);
 
+  /** Open tabs for a list of files, reading the notes among them. A file that is gone is left out. */
+  const readTabs = useCallback(async (paths: string[]): Promise<TabState[]> => {
+    const restored: TabState[] = [];
+    for (const filePath of paths) {
+      // Dedicated-view tabs (pdf, image, base) carry no text content; they load their own files. Restore them by
+      // kind, not by reading as text. Canvas and drawing files are text tabs (core plugin file views, since 2.5b).
+      let kind: TabState["kind"];
+      if (isPdfFile(filePath)) kind = "pdf";
+      else if (isImageFile(filePath)) kind = "image";
+      else if (isBaseFile(filePath)) kind = "base";
+      if (kind) {
+        restored.push({ filePath, content: "", savedContent: "", kind });
+        continue;
+      }
+      const fileContent = await window.electronAPI.readFile(filePath);
+      if (fileContent !== null) {
+        restored.push({ filePath, content: fileContent, savedContent: fileContent });
+      }
+    }
+    return restored;
+  }, []);
+
   const loadWorkspace = useCallback(async (vault: Vault) => {
     if (!window.electronAPI) return;
     const ws = await window.electronAPI.loadWorkspace(vault.path);
@@ -445,28 +685,17 @@ export default function Home() {
     setExpandedFolders(ws.expandedFolders ?? []);
     setFileOrder(ws.fileOrder ?? {});
     setFileViewModes(ws.fileViewModes ?? {});
-    setPinnedTabs(new Set(ws.pinnedTabs ?? []));
+    // Versions up to 3.0.5 saved some tabs on Windows under a path with a
+    // forward slash, and the same note again under the path the file list
+    // gives it. Each note comes back once, under the file list's path.
+    setPinnedTabs(new Set(listedPaths(ws.pinnedTabs ?? [], vault.path)));
 
     // Restore tabs
-    const restoredTabs: TabState[] = [];
-    for (const filePath of ws.openTabs || []) {
-      // Dedicated-view tabs (pdf, image) carry no text content; they load their own files. Restore them by kind, not
-      // by reading as text. Canvas and drawing files are text tabs (core plugin file views, since 2.5b).
-      let kind: TabState["kind"];
-      if (isPdfFile(filePath)) kind = "pdf";
-      else if (isImageFile(filePath)) kind = "image";
-      if (kind) {
-        restoredTabs.push({ filePath, content: "", savedContent: "", kind });
-        continue;
-      }
-      const fileContent = await window.electronAPI.readFile(filePath);
-      if (fileContent !== null) {
-        restoredTabs.push({ filePath, content: fileContent, savedContent: fileContent });
-      }
-    }
+    const restoredTabs = await readTabs(listedPaths(ws.openTabs || [], vault.path));
+    const wasActive = ws.activeTab ? listedPath(ws.activeTab, vault.path) : null;
     setTabs(restoredTabs);
-    setActiveTab(ws.activeTab && restoredTabs.some((t) => t.filePath === ws.activeTab) ? ws.activeTab : restoredTabs[0]?.filePath || null);
-  }, []);
+    setActiveTab(wasActive && restoredTabs.some((t) => t.filePath === wasActive) ? wasActive : restoredTabs[0]?.filePath || null);
+  }, [readTabs]);
 
   // ============================================================
   // Initialization
@@ -526,7 +755,12 @@ export default function Home() {
         if (vault.gitRemote && merged.pullOnOpen) {
           try {
             await window.electronAPI.gitPull(vault.path, vault.id);
-          } catch {}
+          } catch (err) {
+            const msg = typeof err === "string" ? err : err instanceof Error ? err.message : "Pull failed";
+            console.warn("[sync] pull on open:", msg);
+            setSyncError(msg);
+            setSyncStatus("error");
+          }
         }
 
         await loadWorkspace(vault);
@@ -611,24 +845,35 @@ export default function Home() {
   };
 
   useEffect(() => {
-    if (appState !== "app" || settings.autoSaveInterval <= 0) return;
+    if (appState !== "app" || showKnowledgeIngest || settings.autoSaveInterval <= 0) return;
     autoSaveRef.current = setInterval(async () => {
       if (!window.electronAPI) return;
       for (const tab of tabsRef.current) {
-        if (tab.content !== tab.savedContent) {
-          const success = await window.electronAPI.writeFile(tab.filePath, tab.content);
-          if (success) {
+        if (isTabDirty(tab) && !tab.externalConflict) {
+          const result = await writeTabGuarded(tab, tab.content);
+          if (result.status === "written") {
             setTabs((prev) =>
               prev.map((t) =>
-                t.filePath === tab.filePath ? { ...t, savedContent: t.content } : t
+                t.filePath === tab.filePath
+                  ? { ...t, savedContent: result.written, externalConflict: false }
+                  : t
               )
             );
+          } else if (result.status === "conflict") {
+            // Only if the tab still has the base this write was checked
+            // against: a rename may have rewritten the note's links, and the
+            // tab's base with them, while the write was on its way.
+            setTabs((prev) => prev.map((t) =>
+              t.filePath === tab.filePath && t.savedContent === tab.savedContent
+                ? { ...t, externalConflict: true }
+                : t
+            ));
           }
         }
       }
     }, settings.autoSaveInterval * 1000);
     return () => { if (autoSaveRef.current) clearInterval(autoSaveRef.current); };
-  }, [appState, settings.autoSaveInterval]);
+  }, [appState, showKnowledgeIngest, settings.autoSaveInterval]);
 
   // ============================================================
   // Quick auto-save (every 5s) for files shown by a core plugin's file view (Board…) and for notes a plugin just
@@ -639,27 +884,38 @@ export default function Home() {
   /** Set further down, once the core plugins are known; read here inside the interval. */
   const fileViewForTabRef = useRef<(filePath: string, content: string) => HostFileView | undefined>(() => undefined);
   useEffect(() => {
-    if (appState !== "app") return;
+    if (appState !== "app" || showKnowledgeIngest) return;
     const interval = setInterval(async () => {
       if (!window.electronAPI) return;
       for (const tab of tabsRef.current) {
         const quick = quickSaveRef.current.has(tab.filePath);
-        if (quick && tab.content === tab.savedContent) quickSaveRef.current.delete(tab.filePath);
-        if (tab.content !== tab.savedContent && !tab.kind && (quick || fileViewForTabRef.current(tab.filePath, tab.content))) {
+        if (quick && !isTabDirty(tab)) quickSaveRef.current.delete(tab.filePath);
+        if (isTabDirty(tab) && !tab.externalConflict && !tab.kind && (quick || fileViewForTabRef.current(tab.filePath, tab.content))) {
           quickSaveRef.current.delete(tab.filePath);
-          const success = await window.electronAPI.writeFile(tab.filePath, tab.content);
-          if (success) {
+          const result = await writeTabGuarded(tab, tab.content);
+          if (result.status === "written") {
             setTabs((prev) =>
               prev.map((t) =>
-                t.filePath === tab.filePath ? { ...t, savedContent: t.content } : t
+                t.filePath === tab.filePath
+                  ? { ...t, savedContent: result.written, externalConflict: false }
+                  : t
               )
             );
+          } else if (result.status === "conflict") {
+            // Only if the tab still has the base this write was checked
+            // against: a rename may have rewritten the note's links, and the
+            // tab's base with them, while the write was on its way.
+            setTabs((prev) => prev.map((t) =>
+              t.filePath === tab.filePath && t.savedContent === tab.savedContent
+                ? { ...t, externalConflict: true }
+                : t
+            ));
           }
         }
       }
     }, 5000);
     return () => clearInterval(interval);
-  }, [appState]);
+  }, [appState, showKnowledgeIngest]);
 
   // ============================================================
   // Vault file watcher — react to external changes (e.g. MCP server)
@@ -668,21 +924,29 @@ export default function Home() {
   useEffect(() => {
     if (appState !== "app" || !window.electronAPI?.onVaultChanged) return;
     const unsub = window.electronAPI.onVaultChanged((changedPath: string) => {
+      invalidateVaultIndex();
       setSidebarRefresh((n) => n + 1);
       bumpEmbedVersion(); // embeds of the changed note load again
 
       setTabs((prev) => {
-        const tab = prev.find((t) => t.filePath === changedPath);
+        const changedIdentity = pathIdentity(changedPath, platform);
+        const tab = prev.find((t) => pathIdentity(t.filePath, platform) === changedIdentity);
         if (!tab) return prev;
         (async () => {
-          // External filesystem changes are authoritative. Never replay an
-          // in-memory edit over them, or a stale tab can undo another writer.
           const newContent = await window.electronAPI.readFile(changedPath);
           if (newContent !== null) {
             setTabs((tabs) =>
-              tabs.map((t) =>
-                t.filePath === changedPath ? { ...t, content: newContent, savedContent: newContent } : t
-              )
+              tabs.map((t) => {
+                if (pathIdentity(t.filePath, platform) !== changedIdentity) return t;
+                // The file holds what the tab was last saved as or loaded
+                // from: nothing outside changed it. This is the case after a
+                // rename has rewritten the note's links and the tab with them.
+                if (newContent === t.savedContent) return t;
+                // Preserve a local edit that arrived after an external write began.
+                return !isTabDirty(t)
+                  ? { ...t, content: newContent, savedContent: newContent, externalConflict: false }
+                  : { ...t, externalConflict: true };
+              })
             );
           }
         })();
@@ -690,14 +954,17 @@ export default function Home() {
       });
     });
     return unsub;
-  }, [appState]);
+  }, [appState, platform]);
 
   // ============================================================
   // Git sync
   // ============================================================
 
   const performSync = useCallback(async (message?: string) => {
-    if (!window.electronAPI || !activeVault) return;
+    if (!window.electronAPI || !activeVault || showKnowledgeIngest) return;
+    // A slow or unreachable remote can take a minute to fail; don't stack syncs.
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
     setSyncStatus("syncing");
     try {
       await saveWorkspace();
@@ -718,52 +985,94 @@ export default function Home() {
 
       // Extra sync provider (folder, webdav, s3)
       if (settings.extraSyncProvider !== "none") {
-        const config =
-          settings.extraSyncProvider === "folder" ? settings.folderSync :
-          settings.extraSyncProvider === "webdav" ? settings.webdavSync : null;
+        const config = providerConfig(settings);
         if (config) {
-          await window.electronAPI.syncProviderSync(
-            activeVault.path,
+          const vaultPath = activeVault.path;
+          const result = await window.electronAPI.syncProviderSync(
+            vaultPath,
             settings.extraSyncProvider,
             config
           );
+          // Before anything else can fail: these conflicts are resolved on
+          // disk now, so no later run will report them again.
+          setSyncConflicts((prev) => addConflicts(prev, vaultPath, result?.conflictCopies));
+          // Bookmarks, property types and layouts may have arrived from another device.
+          if (settings.syncFilter.settings && (result?.pulled ?? 0) > 0) setVaultFilesTick((t) => t + 1);
+          // Some files could not be synced. The status bar shows it as before.
+          if (result?.error) throw new Error(result.error);
         }
       }
 
       setLastSyncTime(new Date());
       setSyncStatus("idle");
+      setSyncError(null);
       // Refresh change count
       if (activeVault.gitRemote) {
         const status = await window.electronAPI.gitStatus(activeVault.path);
         setGitChanges(status.changes);
       }
-    } catch {
+    } catch (err) {
+      // Keep the failure visible until a sync succeeds; the status bar
+      // tooltip carries git's message so a bad URL or token can be diagnosed.
+      const msg = typeof err === "string" ? err : err instanceof Error ? err.message : "Sync failed";
+      console.warn("[sync]", msg);
+      setSyncError(msg);
       setSyncStatus("error");
-      setTimeout(() => setSyncStatus("idle"), 3000);
+    } finally {
+      syncInFlightRef.current = false;
     }
-  }, [activeVault, saveWorkspace, settings.commitMessageFormat, settings.extraSyncProvider, settings.folderSync, settings.webdavSync]);
+  }, [activeVault, saveWorkspace, settings.commitMessageFormat, settings.extraSyncProvider, settings.folderSync, settings.webdavSync, settings.syncFilter, showKnowledgeIngest]);
 
   const handleGitSync = performSync;
 
+  // performSync is recreated whenever the open tabs change, so the timers
+  // below call it through a ref; otherwise every keystroke would restart them.
+  const performSyncRef = useRef(performSync);
+  useEffect(() => { performSyncRef.current = performSync; });
+
   // ============================================================
-  // Auto-sync every 5s (pull + push if changes)
+  // Auto-sync on the interval set in Settings → Sync (minutes, 0 = off)
   // ============================================================
 
+  const syncVaultPath = activeVault?.path;
+  const syncGitRemote = activeVault?.gitRemote;
+  useEffect(() => {
+    const minutes = settings.gitSyncInterval;
+    const hasGit = Boolean(syncGitRemote);
+    const hasExtra = settings.extraSyncProvider !== "none";
+    if (appState !== "app" || showKnowledgeIngest || !syncVaultPath || minutes <= 0) return;
+    if (!autoSyncApplies(syncGitRemote, settings.extraSyncProvider)) return;
+    const vaultPath = syncVaultPath;
+    const interval = setInterval(async () => {
+      if (!window.electronAPI) return;
+      let gitReady = false;
+      if (hasGit) {
+        try {
+          const status = await window.electronAPI.gitStatus(vaultPath);
+          setGitChanges(status.changes);
+          gitReady = status.isRepo && Boolean(status.remote);
+        } catch {}
+      }
+      // A folder or WebDAV provider syncs on the timer whether or not Git is set up.
+      if (gitReady || hasExtra) performSyncRef.current();
+    }, minutes * 60_000);
+    return () => clearInterval(interval);
+  }, [appState, syncVaultPath, syncGitRemote, settings.gitSyncInterval, settings.extraSyncProvider, showKnowledgeIngest]);
+
+  // Keep the status bar's change count current between syncs. Local only:
+  // `git status` doesn't touch the network.
   useEffect(() => {
     if (appState !== "app" || !activeVault?.gitRemote) return;
+    const vaultPath = activeVault.path;
     const interval = setInterval(async () => {
       if (!window.electronAPI) return;
       try {
-        const status = await window.electronAPI.gitStatus(activeVault.path);
+        const status = await window.electronAPI.gitStatus(vaultPath);
         setGitChanges(status.changes);
-        // Auto-sync: always pull, push if there are local changes
-        if (status.isRepo && status.remote) {
-          performSync();
-        }
       } catch {}
-    }, 5_000);
+    }, 30_000);
     return () => clearInterval(interval);
-  }, [appState, activeVault, performSync]);
+  }, [appState, activeVault?.path, activeVault?.gitRemote]);
 
   // ============================================================
   // Vault operations
@@ -771,15 +1080,31 @@ export default function Home() {
 
   const saveDirtyTabs = useCallback(async (): Promise<boolean> => {
     if (!window.electronAPI) return false;
-    const dirtyTabs = tabs.filter((tab) => !tab.kind && tab.content !== tab.savedContent);
+    const dirtyTabs = tabs.filter((tab) => !tab.kind && isTabDirty(tab));
+    const savedContents = new Map<string, string>();
     for (const tab of dirtyTabs) {
-      const saved = await window.electronAPI.writeFile(tab.filePath, tab.content);
-      if (!saved) return false;
+      const written = textForDisk(tab, tab.content);
+      if (tab.externalConflict) {
+        const overwrite = window.confirm(`The note changed on disk after it was opened:\n\n${tab.filePath}\n\nOverwrite the external version with your unsaved editor content?`);
+        if (!overwrite || !await window.electronAPI.writeFile(tab.filePath, written)) return false;
+      } else {
+        const result = await writeTabGuarded(tab, tab.content);
+        if (result.status !== "written") {
+          if (result.status === "conflict") {
+            setTabs((current) => current.map((item) =>
+              item.filePath === tab.filePath ? { ...item, externalConflict: true } : item
+            ));
+          }
+          return false;
+        }
+      }
+      savedContents.set(tab.filePath, written);
     }
     if (dirtyTabs.length > 0) {
-      const savedPaths = new Set(dirtyTabs.map((tab) => tab.filePath));
       setTabs((current) => current.map((tab) =>
-        savedPaths.has(tab.filePath) ? { ...tab, savedContent: tab.content } : tab
+        savedContents.has(tab.filePath)
+          ? { ...tab, savedContent: savedContents.get(tab.filePath)!, externalConflict: false }
+          : tab
       ));
     }
     return true;
@@ -794,9 +1119,9 @@ export default function Home() {
     setAppState("app");
   }, []);
 
-  const handleSwitchVault = useCallback(async (id: string) => {
-    if (!window.electronAPI) return;
-    if (!await saveDirtyTabs()) return;
+  const handleSwitchVault = useCallback(async (id: string): Promise<boolean> => {
+    if (!window.electronAPI) return false;
+    if (!await saveDirtyTabs()) return false;
     // Save current workspace first
     await saveWorkspace();
     const vault = await window.electronAPI.setActiveVault(id);
@@ -805,7 +1130,9 @@ export default function Home() {
       setTabs([]);
       setActiveTab(null);
       await loadWorkspace(vault);
+      return true;
     }
+    return false;
   }, [saveDirtyTabs, saveWorkspace, loadWorkspace]);
 
   const handleOpenFolderAsVault = useCallback(async () => {
@@ -872,6 +1199,7 @@ export default function Home() {
     let kind: TabState["kind"];
     if (isPdfFile(filePath)) kind = "pdf";
     else if (isImageFile(filePath)) kind = "image";
+    else if (isBaseFile(filePath)) kind = "base";
 
     if (kind) {
       setTabs((prev) =>
@@ -916,7 +1244,150 @@ export default function Home() {
     }
   }, []);
 
-  const closeTab = useCallback((filePath: string) => {
+  // "Open copy" in the sync conflict notice. The notice tells the user to
+  // delete the copy they do not need, so the copy may be gone by the time
+  // they click: then its row is dropped, instead of nothing happening (a
+  // note) or a tab opening on a missing file (an image or PDF).
+  const openConflictCopy = useCallback(async (filePath: string) => {
+    if (!window.electronAPI) return;
+    const { folder, name } = splitPath(filePath);
+    let entries: FileEntry[] = [];
+    try {
+      entries = await window.electronAPI.readDir(folder);
+    } catch {}
+    if (entries.some((entry) => entry.name === name && !entry.isDirectory)) {
+      await openFile(filePath);
+    } else {
+      setSyncConflicts((prev) => removeConflictCopy(prev, filePath));
+    }
+  }, [openFile]);
+
+
+  // Bookmarks live in the vault, so they are loaded when a vault opens and
+  // written back whenever they change.
+  const bookmarksVault = activeVault?.path ?? null;
+  useEffect(() => {
+    bookmarksLoadedFor.current = null;
+    if (!bookmarksVault || !window.electronAPI) return;
+    let cancelled = false;
+    window.electronAPI.readFile(`${bookmarksVault}/.noteriv/bookmarks.json`).then((text) => {
+      if (cancelled) return;
+      const loaded = parseBookmarks(text, bookmarksVault);
+      // What the file holds, written the way the app writes it, to tell a real change from none.
+      bookmarksOnDisk.current = text === null ? null : serializeBookmarks(loaded, bookmarksVault);
+      setBookmarks(loaded);
+      bookmarksLoadedFor.current = bookmarksVault;
+    });
+    return () => { cancelled = true; };
+  }, [bookmarksVault, vaultFilesTick]);
+  useEffect(() => {
+    if (!bookmarksVault || bookmarksLoadedFor.current !== bookmarksVault || !window.electronAPI) return;
+    const next = serializeBookmarks(bookmarks, bookmarksVault);
+    // Only a change is written. Writing the file again on every start would
+    // give it a new date each time, and a file with a new date looks like the
+    // newer one to sync, which would then replace another device's bookmarks.
+    if (next === bookmarksOnDisk.current) return;
+    if (bookmarksOnDisk.current === null && bookmarks.items.length === 0 && bookmarks.groups.length === 0) return;
+    const timer = setTimeout(async () => {
+      await window.electronAPI.createDir(`${bookmarksVault}/.noteriv`);
+      if (await window.electronAPI.writeFile(`${bookmarksVault}/.noteriv/bookmarks.json`, next)) {
+        bookmarksOnDisk.current = next;
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [bookmarks, bookmarksVault]);
+
+
+  // Saved layouts live in the vault as well.
+  useEffect(() => {
+    layoutsLoadedFor.current = null;
+    if (!bookmarksVault || !window.electronAPI) return;
+    let cancelled = false;
+    window.electronAPI.readFile(`${bookmarksVault}/.noteriv/workspaces.json`).then((text) => {
+      if (cancelled) return;
+      setLayoutStore(parseLayouts(text));
+      layoutsLoadedFor.current = bookmarksVault;
+    });
+    return () => { cancelled = true; };
+  }, [bookmarksVault, vaultFilesTick]);
+  const changeLayouts = useCallback((change: (store: LayoutStore) => LayoutStore) => {
+    const vault = bookmarksVault;
+    if (!vault || layoutsLoadedFor.current !== vault || !window.electronAPI) return;
+    setLayoutStore((store) => {
+      const next = change(store);
+      if (next === store) return store;
+      void (async () => {
+        await window.electronAPI.createDir(`${vault}/.noteriv`);
+        await window.electronAPI.writeFile(`${vault}/.noteriv/workspaces.json`, serializeLayouts(next));
+      })();
+      return next;
+    });
+  }, [bookmarksVault]);
+
+  /** What is on screen now, as a layout. */
+  const captureLayout = useCallback((): Layout => ({
+    openTabs: tabs.map((t) => t.filePath),
+    activeTab,
+    splitTab,
+    pinnedTabs: Array.from(pinnedTabs),
+    expandedFolders,
+    fileViewModes,
+    viewMode,
+    sidebarCollapsed: manualSidebarCollapsedRef.current,
+    sidebarWidth,
+    panels: [
+      showOutline ? "outline" : "",
+      showBacklinks ? "backlinks" : "",
+      showOutgoing ? "outgoing" : "",
+      showTagPane ? "tags" : "",
+      showProperties ? "properties" : "",
+    ].filter(Boolean),
+  }), [tabs, activeTab, splitTab, pinnedTabs, expandedFolders, fileViewModes, viewMode, sidebarWidth, showOutline, showBacklinks, showOutgoing, showTagPane, showProperties]);
+
+  const saveLayoutAs = useCallback((name: string) => {
+    if (!bookmarksVault) return;
+    const stored = toStoredLayout(captureLayout(), bookmarksVault);
+    changeLayouts((store) => putLayout(store, name, stored));
+    showStatusNote(`Saved the layout "${name}"`);
+  }, [bookmarksVault, captureLayout, changeLayouts, showStatusNote]);
+
+  /** Bring a saved layout back. Unsaved notes are saved first, since their tabs may close. */
+  const loadLayout = useCallback(async (name: string) => {
+    const stored = layoutStore.layouts[name];
+    if (!stored || !bookmarksVault || !window.electronAPI) return;
+    if (!await saveDirtyTabs()) return;
+    const layout = fromStoredLayout(stored, bookmarksVault);
+    const restoredTabs = await readTabs(layout.openTabs);
+    const open = new Set(restoredTabs.map((t) => t.filePath));
+    manualSidebarCollapsedRef.current = layout.sidebarCollapsed;
+    sidebarCollapsedRef.current = layout.sidebarCollapsed;
+    responsiveSidebarRef.current = false;
+    setSidebarCollapsed(layout.sidebarCollapsed);
+    setSidebarWidth(layout.sidebarWidth);
+    setViewMode(layout.viewMode);
+    setExpandedFolders(layout.expandedFolders);
+    setFileViewModes((modes) => ({ ...modes, ...layout.fileViewModes }));
+    setPinnedTabs(new Set(layout.pinnedTabs.filter((p) => open.has(p))));
+    setTabs(restoredTabs);
+    setActiveTab(layout.activeTab && open.has(layout.activeTab) ? layout.activeTab : restoredTabs[0]?.filePath ?? null);
+    setSplitTab(layout.splitTab && open.has(layout.splitTab) ? layout.splitTab : null);
+    setShowOutline(layout.panels.includes("outline"));
+    setShowBacklinks(layout.panels.includes("backlinks"));
+    setShowOutgoing(layout.panels.includes("outgoing"));
+    setShowTagPane(layout.panels.includes("tags"));
+    setShowProperties(layout.panels.includes("properties"));
+    changeLayouts((store) => (store.active === name ? store : { ...store, active: name }));
+    setShowWorkspaces(false);
+    const missing = layout.openTabs.length - restoredTabs.length;
+    showStatusNote(
+      missing > 0
+        ? `Loaded the layout "${name}"; ${missing} of its ${missing === 1 ? "notes is" : "notes are"} no longer there`
+        : `Loaded the layout "${name}"`
+    );
+  }, [layoutStore, bookmarksVault, saveDirtyTabs, readTabs, changeLayouts, showStatusNote]);
+
+
+  const removeTab = useCallback((filePath: string) => {
     // Pinned tabs cannot be closed
     if (pinnedTabs.has(filePath)) return;
     // Close split if this tab is in the split pane
@@ -932,6 +1403,13 @@ export default function Home() {
       return next;
     });
   }, [activeTab, pinnedTabs, splitTab]);
+
+  const closeTab = useCallback(async (filePath: string) => {
+    if (pinnedTabs.has(filePath)) return;
+    const tab = tabsRef.current.find((t) => t.filePath === filePath);
+    if (tab && !(await confirmDiscardUnsaved([tab]))) return;
+    removeTab(filePath);
+  }, [pinnedTabs, removeTab]);
 
   const handleTogglePin = useCallback((filePath: string) => {
     setPinnedTabs((prev) => {
@@ -956,9 +1434,14 @@ export default function Home() {
 
   const handleFileDelete = useCallback((filePath: string) => {
     // Close tab if the deleted file (or a file inside a deleted folder) is open
+    // The file itself, or anything inside it when it is a folder: not a
+    // neighbour whose name merely starts the same way.
+    const gone = (path: string) =>
+      path === filePath || path.startsWith(`${filePath}/`) || path.startsWith(`${filePath}\\`);
+    setBookmarks((b) => removeBookmarkPaths(b, filePath));
     setTabs((prev) => {
-      const next = prev.filter((t) => !t.filePath.startsWith(filePath));
-      if (activeTab && activeTab.startsWith(filePath)) {
+      const next = prev.filter((t) => !gone(t.filePath));
+      if (activeTab && gone(activeTab)) {
         const idx = prev.findIndex((t) => t.filePath === activeTab);
         const newIdx = Math.min(idx, next.length - 1);
         setActiveTab(next[newIdx]?.filePath || null);
@@ -968,24 +1451,19 @@ export default function Home() {
   }, [activeTab]);
 
   const handleFileRename = useCallback((oldPath: string, newPath: string) => {
-    // Update any open tabs that reference the old path
+    // Update any open tabs that reference the old path: the file itself,
+    // or the files inside it when a folder was renamed.
     setTabs((prev) =>
       prev.map((t) => {
-        if (t.filePath === oldPath) {
-          return { ...t, filePath: newPath };
-        }
-        // Handle files inside a renamed folder
-        if (t.filePath.startsWith(oldPath + "/") || t.filePath.startsWith(oldPath + "\\")) {
-          return { ...t, filePath: t.filePath.replace(oldPath, newPath) };
-        }
-        return t;
+        const moved = pathAfterRename(t.filePath, oldPath, newPath);
+        return moved === t.filePath ? t : { ...t, filePath: moved };
       })
     );
-    if (activeTab === oldPath) {
-      setActiveTab(newPath);
-    } else if (activeTab?.startsWith(oldPath + "/") || activeTab?.startsWith(oldPath + "\\")) {
-      setActiveTab(activeTab.replace(oldPath, newPath));
+    if (activeTab) {
+      const moved = pathAfterRename(activeTab, oldPath, newPath);
+      if (moved !== activeTab) setActiveTab(moved);
     }
+    setBookmarks((b) => renameBookmarkPaths(b, oldPath, newPath));
     void updateLinksForRename(oldPath, newPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, vaultAdapter, activeVaultPath]);
@@ -1021,7 +1499,7 @@ export default function Home() {
       const plan = notesMovedByRename(activeVaultPath, oldPath, newPath, allFiles);
       if (!plan) return;
       const key = (p: string) => toPosixPath(p).toLowerCase();
-      const unsaved = new Set(tabsRef.current.filter((tab) => !tab.kind && tab.content !== tab.savedContent).map((tab) => key(tab.filePath)));
+      const unsaved = new Set(tabsRef.current.filter((tab) => !tab.kind && isTabDirty(tab)).map((tab) => key(tab.filePath)));
       const result = await updateLinksAfterMove(vaultAdapter, plan.moves, plan.before, (ref) => unsaved.has(key(ref.id)));
       const written = new Map(result.changed.map((c) => [key(c.id), c.content]));
       const backToBefore = new Map(plan.moves.map((m) => [m.to.toLowerCase(), m.from]));
@@ -1038,7 +1516,7 @@ export default function Home() {
       setTabs((prev) =>
         prev.map((tab) => {
           const fresh = written.get(key(tab.filePath));
-          if (fresh !== undefined && tab.content === tab.savedContent) return { ...tab, content: fresh, savedContent: fresh };
+          if (fresh !== undefined && !isTabDirty(tab)) return { ...tab, content: fresh, savedContent: fresh, externalConflict: false };
           if (fresh === undefined && !unsaved.has(key(tab.filePath))) return tab;
           const content = rewrite(tab);
           return content === tab.content ? tab : { ...tab, content };
@@ -1052,18 +1530,29 @@ export default function Home() {
     }
   };
 
+  // Renames and moves run one at a time: each reads the open tabs and scans
+  // the vault, and dragging several files to a folder starts one per file.
+  const renameQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  // Rename or move a file or folder. The links to it are rewritten afterwards by handleFileRename (setting
+  // "Update links when renaming"), which every caller runs once the rename has succeeded.
+  const renamePath = useCallback((oldPath: string, newPath: string): Promise<boolean> => {
+    const run = async (): Promise<boolean> => (window.electronAPI ? window.electronAPI.rename(oldPath, newPath) : false);
+    const next = renameQueueRef.current.then(run, run);
+    renameQueueRef.current = next.catch(() => undefined);
+    return next;
+  }, []);
+
   const handleRenameCurrentFile = useCallback(async (newName: string) => {
     if (!window.electronAPI || !currentTab) return;
     const oldPath = currentTab.filePath;
-    // Either separator: Windows paths from the file listing end in `\name`.
-    const cut = Math.max(oldPath.lastIndexOf("/"), oldPath.lastIndexOf("\\"));
-    const dir = oldPath.substring(0, cut);
-    const oldFileName = oldPath.substring(cut + 1);
+    const dir = parentFolderOf(oldPath);
+    const oldFileName = fileNameOf(oldPath);
     const ext = oldFileName.match(/\.(md|markdown)$/i)?.[0] || ".md";
     const newFileName = newName + ext;
-    const newPath = `${dir}${oldPath[cut] ?? "/"}${newFileName}`;
-    if (newPath === oldPath) return;
-    const success = await window.electronAPI.rename(oldPath, newPath);
+    if (newFileName === oldFileName) return;
+    const newPath = childPath(dir, newFileName);
+    const success = await renamePath(oldPath, newPath);
     if (success) {
       handleFileRename(oldPath, newPath);
       // Update file order
@@ -1074,18 +1563,18 @@ export default function Home() {
       });
       setSidebarRefresh((k) => k + 1);
     }
-  }, [currentTab, handleFileRename]);
+  }, [currentTab, handleFileRename, renamePath]);
 
   const handleMoveFile = useCallback(async (sourcePath: string, destDir: string) => {
     if (!window.electronAPI) return;
-    const name = sourcePath.split(/[\\/]/).pop() || "";
-    const newPath = `${destDir}/${name}`;
+    const name = fileNameOf(sourcePath);
+    const newPath = childPath(destDir, name);
     if (newPath === sourcePath) return;
-    const success = await window.electronAPI.rename(sourcePath, newPath);
+    const success = await renamePath(sourcePath, newPath);
     if (success) {
       handleFileRename(sourcePath, newPath);
     }
-  }, [handleFileRename]);
+  }, [handleFileRename, renamePath]);
 
   const handleContentChange = useCallback((newContent: string) => {
     if (!activeTab) return;
@@ -1095,6 +1584,7 @@ export default function Home() {
       )
     );
   }, [activeTab]);
+
 
   const handleSplitContentChange = useCallback((newContent: string) => {
     if (!splitTab) return;
@@ -1118,18 +1608,132 @@ export default function Home() {
   }, [activeTab, splitTab]);
 
   const handleCloseSplit = useCallback(() => {
+    splitEditorViewRef.current = null;
     setSplitTab(null);
   }, []);
 
-  const handleEditorContextMenu = useCallback((e: React.MouseEvent) => {
+  const openKnowledgeIngest = useCallback((source: KnowledgeSourcePreset | null = null) => {
+    setKnowledgeSource(source);
+    setShowKnowledgeIngest(true);
+  }, []);
+
+  const handleAnalyzeSidebarNote = useCallback(async (filePath: string) => {
+    if (!activeVault || !window.electronAPI) return;
+    const normalizedPath = pathIdentity(filePath, platform);
+    const openTab = tabs.find((tab) => (
+      !tab.kind && pathIdentity(tab.filePath, platform) === normalizedPath
+    ));
+    const noteContent = openTab?.content ?? await window.electronAPI.readFile(filePath);
+    if (noteContent === null) return;
+    openKnowledgeIngest({
+      type: "note",
+      title: filePath.split(/[\\/]/).pop()?.replace(/\.(md|markdown)$/i, "") || "Untitled note",
+      content: noteContent,
+      sourceVaultId: activeVault.id,
+      sourcePath: relativePathFromVault(activeVault.path, filePath) || undefined,
+    });
+  }, [activeVault, openKnowledgeIngest, platform, tabs]);
+
+  const isKnowledgeTargetDirty = useCallback((absolutePath: string) => {
+    const normalizedTarget = pathIdentity(absolutePath, platform);
+    return tabsRef.current.some((tab) => (
+      isTabDirty(tab)
+      && pathIdentity(tab.filePath, platform) === normalizedTarget
+    ));
+  }, [platform]);
+
+  const handleKnowledgeApplied = useCallback(async (changedFiles: string[], destinationVaultId: string) => {
+    if (!window.electronAPI || changedFiles.length === 0) return;
+    if (destinationVaultId !== activeVault?.id) {
+      const switched = await handleSwitchVault(destinationVaultId);
+      if (!switched) {
+        throw new Error("The change was applied, but Noteriv could not switch to the destination vault because an open note could not be saved.");
+      }
+      setShowKnowledgeIngest(false);
+      setKnowledgeSource(null);
+      setSidebarRefresh((key) => key + 1);
+      await openFile(changedFiles[0]);
+      return;
+    }
+    const dirtyTarget = changedFiles.find(isKnowledgeTargetDirty);
+    if (dirtyTarget) {
+      setSidebarRefresh((key) => key + 1);
+      throw new Error("The change was applied on disk, but the destination editor changed during Apply. Its unsaved buffer was preserved; review it before saving.");
+    }
+    const refreshed = await Promise.all(changedFiles.map(async (filePath) => ({
+      filePath,
+      content: await window.electronAPI.readFile(filePath),
+    })));
+    setTabs((previous) => previous.map((tab) => {
+      const tabIdentity = pathIdentity(tab.filePath, platform);
+      const match = refreshed.find((item) => (
+        pathIdentity(item.filePath, platform) === tabIdentity && item.content !== null
+      ));
+      return match && !isTabDirty(tab)
+        ? { ...tab, content: match.content!, savedContent: match.content! }
+        : tab;
+    }));
+    setSidebarRefresh((key) => key + 1);
+    setShowKnowledgeIngest(false);
+    setKnowledgeSource(null);
+    const existingTab = tabsRef.current.find((tab) => (
+      pathIdentity(tab.filePath, platform) === pathIdentity(changedFiles[0], platform)
+    ));
+    await openFile(existingTab?.filePath || changedFiles[0]);
+  }, [activeVault?.id, handleSwitchVault, isKnowledgeTargetDirty, openFile, platform]);
+
+  const handleEditorContextMenu = (e: React.MouseEvent) => {
     // Only show on right-click in the editor area, not on interactive elements
     const target = e.target as HTMLElement;
     if (target.closest(".md-checkbox") || target.closest(".md-table-checkbox") || target.closest("button") || target.closest("a")) return;
     e.preventDefault();
-    setEditorContextMenu({ x: e.clientX, y: e.clientY });
-  }, []);
+    const panel = target.closest(".split-pane-panel");
+    const panels = panel?.parentElement
+      ? Array.from(panel.parentElement.children).filter((child) => child.classList.contains("split-pane-panel"))
+      : [];
+    const source = panels[1] === panel ? "split" : "main";
+    const sourceTab = source === "split" ? splitTabState : currentTab;
+    const sourceUsesEditor = Boolean(
+      sourceTab
+      && !sourceTab.kind
+      && viewMode !== "view"
+      && !fileViewForTabRef.current(sourceTab.filePath, sourceTab.content)
+    );
+    const sourceView = sourceUsesEditor
+      ? source === "split" ? splitEditorViewRef.current : editorViewRef.current
+      : null;
+    const noteTitle = sourceTab?.filePath.split(/[\\/]/).pop()?.replace(/\.(md|markdown)$/i, "") || "Untitled note";
+    const sourcePath = sourceTab && activeVault
+      ? relativePathFromVault(activeVault.path, sourceTab.filePath) || undefined
+      : undefined;
+    const noteSource = sourceTab && !sourceTab.kind ? {
+      type: "note" as const,
+      title: noteTitle,
+      content: sourceTab.content,
+      sourceVaultId: activeVault?.id,
+      sourcePath,
+    } : null;
+    const selection = sourceView?.state.selection.main;
+    const selectedText = selection && sourceView
+      ? sourceView.state.doc.sliceString(selection.from, selection.to)
+      : "";
+    const selectionSource = selectedText.trim() && sourceTab && !sourceTab.kind ? {
+      type: "selection" as const,
+      title: `${noteTitle} selection`,
+      content: selectedText,
+      sourceVaultId: activeVault?.id,
+      sourcePath,
+    } : null;
+    setEditorContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      hasSelection: Boolean(selectionSource),
+      noteSource,
+      selectionSource,
+    });
+  };
 
-  const getEditorContextMenuItems = useCallback((): ContextMenuItem[] => {
+  const getEditorContextMenuItems = (): ContextMenuItem[] => {
     if (!activeTab) return [];
     const currentFileMode = fileViewModes[activeTab];
     const items: ContextMenuItem[] = [
@@ -1171,6 +1775,19 @@ export default function Home() {
       },
       { label: "", separator: true, onClick: () => {} },
       {
+        label: "Analyze for Knowledge Base",
+        onClick: () => {
+          if (editorContextMenu?.noteSource) openKnowledgeIngest(editorContextMenu.noteSource);
+        },
+      },
+      ...(editorContextMenu?.hasSelection ? [{
+        label: "Add Selection to Knowledge Base",
+        onClick: () => {
+          if (editorContextMenu.selectionSource) openKnowledgeIngest(editorContextMenu.selectionSource);
+        },
+      }] : []),
+      { label: "", separator: true, onClick: () => {} },
+      {
         label: focusMode ? t("desktop.editorMenu.exitFocusMode") : t("desktop.editorMenu.focusMode"),
         onClick: () => setFocusMode((f) => !f),
       },
@@ -1180,7 +1797,7 @@ export default function Home() {
       },
     ];
     return items;
-  }, [activeTab, fileViewModes, focusMode, zenMode, handleSplitRight]);
+  };
 
   const handleSave = useCallback(async () => {
     if (!window.electronAPI || !currentTab) return;
@@ -1194,23 +1811,48 @@ export default function Home() {
       }
     }
 
-    // Save snapshot for file recovery
+    const overwriteConflict = currentTab.externalConflict
+      ? window.confirm(`This note changed on disk after it was opened:\n\n${currentTab.filePath}\n\nOverwrite the external version with your editor content?`)
+      : false;
+    if (currentTab.externalConflict && !overwriteConflict) return;
+
+    // Save the current disk version for recovery before replacing it.
     if (activeVault) {
-      try { saveSnapshot(activeVault.path, currentTab.filePath, contentToSave); } catch {}
+      try {
+        const snapshotContent = currentTab.externalConflict
+          ? await window.electronAPI.readFile(currentTab.filePath)
+          : currentTab.savedContent;
+        if (snapshotContent !== null) {
+          await saveSnapshot(activeVault.path, currentTab.filePath, snapshotContent);
+        }
+      } catch {}
     }
-    const success = await window.electronAPI.writeFile(currentTab.filePath, contentToSave);
-    if (success) {
+    // What goes to disk has the file's own line endings, and that is what
+    // the tab is saved as.
+    const written = textForDisk(currentTab, contentToSave);
+    const result = overwriteConflict
+      ? { status: await window.electronAPI.writeFile(currentTab.filePath, written) ? "written" : "error" }
+      : await writeTabGuarded(currentTab, contentToSave);
+    if (result.status === "written") {
       setTabs((prev) =>
         prev.map((t) =>
-          t.filePath === currentTab.filePath ? { ...t, savedContent: t.content } : t
+          t.filePath === currentTab.filePath
+            ? { ...t, savedContent: written, externalConflict: false }
+            : t
         )
       );
       // Sync on save if enabled
-      if (settings.syncOnSave && activeVault?.gitRemote) {
+      if (settings.syncOnSave && autoSyncApplies(activeVault?.gitRemote, settings.extraSyncProvider)) {
         performSync();
       }
+    } else if (result.status === "conflict") {
+      setTabs((prev) => prev.map((t) =>
+        t.filePath === currentTab.filePath && t.savedContent === currentTab.savedContent
+          ? { ...t, externalConflict: true }
+          : t
+      ));
     }
-  }, [currentTab, settings.syncOnSave, activeVault, performSync]);
+  }, [currentTab, settings.syncOnSave, settings.extraSyncProvider, activeVault, performSync]);
 
   const handleSaveAs = useCallback(async () => {
     if (!window.electronAPI) return;
@@ -1219,14 +1861,16 @@ export default function Home() {
     if (!filePath) return;
 
     const contentToSave = currentTab?.content || "";
-    const success = await window.electronAPI.writeFile(filePath, contentToSave);
+    // The copy keeps the line endings of the note it is a copy of.
+    const written = currentTab ? textForDisk(currentTab, contentToSave) : contentToSave;
+    const success = await window.electronAPI.writeFile(filePath, written);
     if (success) {
       // Replace current tab or add new
       if (currentTab) {
         setTabs((prev) =>
           prev.map((t) =>
             t.filePath === currentTab.filePath
-              ? { filePath, content: contentToSave, savedContent: contentToSave }
+              ? { filePath, content: contentToSave, savedContent: written }
               : t
           )
         );
@@ -1235,25 +1879,113 @@ export default function Home() {
     }
   }, [currentTab, activeVault]);
 
-  const handleNewFile = useCallback(async () => {
+  // Create an empty note where the settings say new notes go, and open it.
+  // `pickName` is given the names already in that folder.
+  const createNote = useCallback(async (pickName: (taken: (name: string) => boolean) => string) => {
     if (!window.electronAPI || !activeVault) return;
-    // Find a unique filename
-    // In the interface language ("Untitled", "Chưa đặt tên").
-    const base = t("files.untitled");
-    let name = `${base}.md`;
-    let counter = 1;
-    const existing = await window.electronAPI.readDir(activeVault.path);
-    const existingNames = existing.map((e) => e.name);
-    while (existingNames.includes(name)) {
-      counter++;
-      name = `${base} ${counter}.md`;
-    }
-    const filePath = `${activeVault.path}/${name}`;
+    const folder = newNoteFolder(activeVault.path, settings.newNoteLocation, settings.newNoteFolder, activeTab);
+    await window.electronAPI.createDir(folder);
+    const existing = new Set((await window.electronAPI.readDir(folder)).map((e) => e.name.toLowerCase()));
+    const name = pickName((candidate) => existing.has(`${candidate}.md`.toLowerCase()));
+    const filePath = childPath(folder, `${name}.md`);
     await window.electronAPI.createFile(filePath);
     setTabs((prev) => [...prev, { filePath, content: "", savedContent: "" }]);
     setActiveTab(filePath);
     setSidebarRefresh((k) => k + 1);
+  }, [activeVault, activeTab, settings.newNoteLocation, settings.newNoteFolder]);
+
+  const handleNewFile = useCallback(
+    () =>
+      createNote((taken) => {
+        // In the interface language ("Untitled", "Chưa đặt tên").
+        const base = t("files.untitled");
+        let name = base;
+        for (let counter = 2; taken(name); counter++) name = `${base} ${counter}`;
+        return name;
+      }),
+    [createNote]
+  );
+
+  useEffect(() => {
+    openLinksInReaderRef.current = settings.openLinksInReader;
+  }, [settings.openLinksInReader]);
+
+  /** Save a page from the reader as a note, where new notes go, under the page's title. */
+  const saveWebPage = useCallback(async (markdown: string, title: string): Promise<boolean> => {
+    if (!window.electronAPI || !activeVault) return false;
+    // The reader is shown over the open note, so "beside the open note" is beside that one.
+    const folder = newNoteFolder(activeVault.path, settings.newNoteLocation, settings.newNoteFolder, activeTab);
+    await window.electronAPI.createDir(folder);
+    const existing = new Set((await window.electronAPI.readDir(folder)).map((e) => e.name.toLowerCase()));
+    // A title is not always fit to be a file name.
+    const clean = title.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100) || "Web page";
+    const name = freeNoteName(`${clean}.md`, (candidate) => existing.has(candidate.toLowerCase()));
+    if (!await window.electronAPI.writeFile(`${folder}/${name}`, markdown)) return false;
+    invalidateVaultIndex();
+    setSidebarRefresh((k) => k + 1);
+    showStatusNote(`Saved the page as "${name.replace(/\.md$/, "")}"`);
+    return true;
+  }, [activeVault, activeTab, settings.newNoteLocation, settings.newNoteFolder, showStatusNote]);
+
+  // The open note in a window of its own. Moving it there closes its tab here.
+  const openPopout = useCallback(async (move: boolean) => {
+    if (!currentTab || currentTab.kind || !window.electronAPI) return;
+    const filePath = currentTab.filePath;
+    // The new window reads the file, so what is typed here has to be in it first.
+    if (isTabDirty(currentTab) && !await saveDirtyTabs()) return;
+    try {
+      await window.electronAPI.openPopout(filePath);
+      if (move) removeTab(filePath);
+    } catch (err) {
+      showStatusNote(typeof err === "string" ? err : "The window could not be opened.");
+    }
+  }, [currentTab, saveDirtyTabs, removeTab, showStatusNote]);
+
+  // A base that lists every note, as somewhere to start from.
+  const handleNewBase = useCallback(async () => {
+    if (!window.electronAPI || !activeVault) return;
+    const folder = newNoteFolder(activeVault.path, settings.newNoteLocation, settings.newNoteFolder, activeTab);
+    await window.electronAPI.createDir(folder);
+    const existing = new Set((await window.electronAPI.readDir(folder)).map((e) => e.name.toLowerCase()));
+    let name = "Untitled";
+    for (let counter = 2; existing.has(`${name}.base`.toLowerCase()); counter++) name = `Untitled ${counter}`;
+    const filePath = childPath(folder, `${name}.base`);
+    if (!await window.electronAPI.writeFile(filePath, NEW_BASE)) return;
+    setTabs((prev) => [...prev, { filePath, content: "", savedContent: "", kind: "base" }]);
+    setActiveTab(filePath);
+    setSidebarRefresh((k) => k + 1);
+  }, [activeVault, activeTab, settings.newNoteLocation, settings.newNoteFolder]);
+
+  // Open the file list at a note: its folders first, then scroll to it.
+  const revealInFileList = useCallback((filePath: string) => {
+    const root = activeVault?.path;
+    if (!root || !filePath.startsWith(root)) return;
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      let folder = filePath.slice(0, Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\")));
+      while (folder.length > root.length) {
+        next.add(folder);
+        folder = folder.slice(0, Math.max(folder.lastIndexOf("/"), folder.lastIndexOf("\\")));
+      }
+      return next.size === prev.length ? prev : [...next];
+    });
+    setRevealFile({ path: filePath, tick: Date.now() });
   }, [activeVault]);
+
+  // With "reveal the open note" on, the file list follows the open note.
+  useEffect(() => {
+    if (settings.autoRevealFile && activeTab) revealInFileList(activeTab);
+  }, [settings.autoRevealFile, activeTab, revealInFileList]);
+
+  // Settings that code outside React reads: see vault-prefs.ts.
+  useEffect(() => {
+    setVaultPrefs({ excludedFiles: settings.excludedFiles, attachmentFolder: settings.attachmentFolder });
+  }, [settings.excludedFiles, settings.attachmentFolder]);
+
+  // How a new link is written, for the code that writes one: see link-format.ts.
+  useEffect(() => {
+    setLinkPrefs({ linkFormat: settings.linkFormat, useWikilinks: settings.useWikilinks });
+  }, [settings.linkFormat, settings.useWikilinks]);
 
   const handleNewFolder = useCallback(async () => {
     if (!window.electronAPI || !activeVault) return;
@@ -1282,7 +2014,9 @@ export default function Home() {
   // Additional actions
   // ============================================================
 
-  const handleCloseAllTabs = useCallback(() => {
+  const handleCloseAllTabs = useCallback(async () => {
+    const closing = tabsRef.current.filter((t) => !pinnedTabs.has(t.filePath));
+    if (!(await confirmDiscardUnsaved(closing))) return;
     setTabs((prev) => {
       const remaining = prev.filter((t) => pinnedTabs.has(t.filePath));
       if (activeTab && !pinnedTabs.has(activeTab)) {
@@ -1292,19 +2026,28 @@ export default function Home() {
     });
   }, [pinnedTabs, activeTab]);
 
-  const handleCloseOtherTabs = useCallback(() => {
+  const handleCloseOtherTabs = useCallback(async () => {
     if (!activeTab) return;
+    const closing = tabsRef.current.filter((t) => t.filePath !== activeTab && !pinnedTabs.has(t.filePath));
+    if (!(await confirmDiscardUnsaved(closing))) return;
     setTabs((prev) => prev.filter((t) => t.filePath === activeTab || pinnedTabs.has(t.filePath)));
   }, [activeTab, pinnedTabs]);
 
+  const trashFromSidebarRef = useRef<(filePath: string) => Promise<void>>(async () => {});
   const handleDeleteFile = useCallback(async () => {
     if (!window.electronAPI || !currentTab || !activeVault) return;
-    const success = await trashFile(activeVault.path, currentTab.filePath);
-    if (success) {
-      closeTab(currentTab.filePath);
-      setSidebarRefresh((k) => k + 1);
-    }
-  }, [currentTab, closeTab, activeVault]);
+    const name = currentTab.filePath.split(/[\\/]/).pop() || currentTab.filePath;
+    const system = settings.deletedFiles === "system";
+    const confirmed = await confirmDialog({
+      title: system ? `Move "${name}" to the system trash?` : `Move "${name}" to Trash?`,
+      message: system ? "You can put it back from your system's trash." : "You can restore it from the Trash for 30 days.",
+      confirmLabel: "Move to Trash",
+      danger: true,
+    });
+    if (!confirmed) return;
+    // The same way out as a delete from the file list, so the setting holds here too.
+    await trashFromSidebarRef.current(currentTab.filePath);
+  }, [currentTab, activeVault, settings.deletedFiles]);
 
   // Sync conflict copies ("<name> (conflict …).md", see commands_git.rs): the banner above the editor compares the
   // open copy with its original and resolves. The original sits next to the copy, so its absolute path is derived
@@ -1331,12 +2074,26 @@ export default function Home() {
 
   const handleTrashFileFromSidebar = useCallback(async (filePath: string) => {
     if (!activeVault) return;
-    const success = await trashFile(activeVault.path, filePath);
+    let success = false;
+    if (settings.deletedFiles === "system") {
+      // The system's trash: the file can be put back from there, not from the app.
+      try {
+        await window.electronAPI.trashSystem(filePath);
+        success = true;
+      } catch (err) {
+        showStatusNote(typeof err === "string" ? err : "The file could not be moved to the system trash.");
+      }
+    } else {
+      success = await trashFile(activeVault.path, filePath);
+    }
     if (success) {
       handleFileDelete(filePath);
       setSidebarRefresh((k) => k + 1);
     }
-  }, [activeVault, handleFileDelete]);
+  }, [activeVault, handleFileDelete, settings.deletedFiles, showStatusNote]);
+  useEffect(() => {
+    trashFromSidebarRef.current = handleTrashFileFromSidebar;
+  }, [handleTrashFileFromSidebar]);
 
   const handleToggleFullscreen = useCallback(() => {
     if (document.fullscreenElement) {
@@ -1357,7 +2114,9 @@ export default function Home() {
   const pendingJumpRef = useRef<{ filePath: string; line?: number; anchor?: Anchor } | null>(null);
   const jumpIfPending = useCallback(() => {
     const pending = pendingJumpRef.current;
-    const view = editorViewRef.current;
+    // In View mode the note is in the reading view, which has its own ref (formatting commands never reach it).
+    const read = readViewRef.current;
+    const view = read && read.dom.isConnected ? read : editorViewRef.current;
     if (!pending || !view || activeTabRef.current !== pending.filePath) return;
     const target = pending.line ?? (pending.anchor ? anchorLine(view.state.doc.toString(), pending.anchor) : null);
     // The editor may still hold the previous note's text: keep the jump for when this note's text arrives.
@@ -1369,6 +2128,10 @@ export default function Home() {
   }, []);
   const handleEditorViewReady = useCallback((view: EditorView) => {
     editorViewRef.current = view;
+    jumpIfPending();
+  }, [jumpIfPending]);
+  const handleReadViewReady = useCallback((view: EditorView) => {
+    readViewRef.current = view;
     jumpIfPending();
   }, [jumpIfPending]);
   const openFileAtLine = useCallback(
@@ -1456,10 +2219,10 @@ export default function Home() {
   useEffect(() => {
     const handleWikiClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      const link = target.closest(".md-wikilink, .wl-link, [data-target]") as HTMLElement | null;
+      const link = target.closest(".md-wikilink, .wl-link, [data-target], [data-vault-link]") as HTMLElement | null;
       if (!link) return;
 
-      const linkTarget = link.getAttribute("data-target") || link.textContent?.trim();
+      const linkTarget = link.getAttribute("data-target") || link.getAttribute("data-vault-link") || link.textContent?.trim();
       if (!linkTarget || !window.electronAPI || !activeVault) return;
 
       e.stopImmediatePropagation();
@@ -1489,14 +2252,37 @@ export default function Home() {
 
       e.preventDefault();
       e.stopImmediatePropagation();
-      window.electronAPI?.openExternal(href);
+      // A web page can be read in the app when the user has chosen that.
+      if (openLinksInReaderRef.current && /^https?:/i.test(href)) setWebReaderUrl(href);
+      else window.electronAPI?.openExternal(href);
     };
 
+    // In the editor a press of the button on a link would first move the
+    // cursor onto its line, which shows the line as written and takes the
+    // link away before the click arrives. Keeping the press from the editor
+    // leaves the link where it is; a wiki link is handled the same way.
+    const holdLinkPress = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const anchor = (e.target as HTMLElement).closest?.("a.md-link") as HTMLAnchorElement | null;
+      const href = anchor?.getAttribute("href");
+      if (!href || !/^(https?:|mailto:)/i.test(href)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    document.addEventListener("mousedown", holdLinkPress, true);
     document.addEventListener("click", handleLinkClick, true);
-    return () => document.removeEventListener("click", handleLinkClick, true);
-  }, []);
+    return () => {
+      document.removeEventListener("mousedown", holdLinkPress, true);
+      document.removeEventListener("click", handleLinkClick, true);
+    };
+  }, [setWebReaderUrl]);
 
 
+  // The daily note is the Calendar core plugin's "today" command (a command line or a noteriv:// link can ask for
+  // it). Set further down, once the core plugins are known.
+  const openDailyNoteRef = useRef<() => void>(() => {});
+  const handleDailyNote = useCallback(() => openDailyNoteRef.current(), []);
 
   // Insert TOC placeholder
   const handleInsertToc = useCallback(() => {
@@ -1544,8 +2330,145 @@ export default function Home() {
     view.focus();
   }, []);
 
+
+  // What a command line, a second launch or a noteriv:// link asked for.
+  // The backend has already checked it; see lib/app-requests.ts.
+  const handleAppRequestRef = useRef<(request: AppRequest) => Promise<void>>(async () => {});
+  const handleAppRequest = useCallback(async (request: AppRequest) => {
+    const api = window.electronAPI;
+    if (!api || request.action === "focus") return;
+    if (request.action === "error") {
+      showStatusNote(request.message || "That could not be done.");
+      return;
+    }
+    // A link can come from anywhere, so it asks before it changes anything.
+    if (request.fromLink && request.writes) {
+      const question = linkWriteQuestion(request);
+      if (!await confirmDialog({ title: question.title, message: question.message, confirmLabel: "Go ahead" })) return;
+    }
+    if (request.vaultId && request.vaultId !== activeVault?.id) {
+      if (!await handleSwitchVault(request.vaultId)) {
+        showStatusNote("That vault could not be opened.");
+        return;
+      }
+      // The rest is done once the page has caught up with the new vault.
+      const rest = { ...request, vaultId: null, fromLink: false };
+      setTimeout(() => { void handleAppRequestRef.current(rest); }, 300);
+      return;
+    }
+
+    if (request.action === "open") {
+      if (!request.filePath) return;
+      let line = request.line ?? undefined;
+      if (line === undefined && request.heading) {
+        const text = await api.readFile(request.filePath);
+        line = (text !== null && headingLine(text, request.heading)) || undefined;
+      }
+      openFileAtLine(request.filePath, line);
+      return;
+    }
+    if (request.action === "search") {
+      setShowVaultSearch(true);
+      return;
+    }
+    if (request.action === "daily") {
+      handleDailyNote();
+      return;
+    }
+
+    // "new" and "unique": a note to create, or text to add to one.
+    const vaultPath = request.vaultPath ?? activeVault?.path;
+    if (!vaultPath) return;
+    const namesIn = async (folder: string) => {
+      try {
+        return new Set((await api.readDir(folder)).map((e) => e.name.toLowerCase()));
+      } catch {
+        return new Set<string>();
+      }
+    };
+    let relative = request.action === "new" ? request.name ?? null : null;
+    // A name with no folder goes where the settings put new notes; "beside
+    // the open note" needs that note to be in the vault the request is for.
+    const beside = activeVault?.path === vaultPath ? activeTab : null;
+    const folder = newNoteFolder(vaultPath, settings.newNoteLocation, settings.newNoteFolder, beside);
+    const inFolder = toVaultRelative(folder, vaultPath);
+    if (!relative) {
+      const existing = await namesIn(folder);
+      const base =
+        request.action === "unique"
+          ? nextTimestampName(new Date(), (name) => existing.has(`${name}.md`.toLowerCase()))
+          : freeNoteName("Untitled.md", (name) => existing.has(name.toLowerCase())).replace(/\.md$/, "");
+      relative = `${inFolder ? `${inFolder}/` : ""}${base}.md`;
+    } else if (!relative.includes("/") && inFolder) {
+      relative = `${inFolder}/${relative}`;
+    }
+    let full = fromVaultRelative(relative, vaultPath);
+    if (!full) {
+      showStatusNote("That is not a place inside the vault.");
+      return;
+    }
+    const mode = request.action === "unique" ? "create" : request.mode ?? "create";
+    const text = request.content ?? "";
+    const openTab = tabs.find((t) => t.filePath === full && !t.kind);
+    const existingText = openTab ? openTab.content : await api.readFile(full);
+
+    let next: string;
+    if (existingText !== null && (mode === "append" || mode === "prepend")) {
+      next = addText(existingText, text, mode);
+    } else {
+      if (existingText !== null && mode === "create") {
+        // Creating never replaces: the new note takes the next free name.
+        const taken = await namesIn(parentFolderOf(full));
+        full = siblingPath(full, freeNoteName(fileNameOf(full), (name) => taken.has(name.toLowerCase())));
+      }
+      next = text;
+    }
+    const target = full;
+    const tab = tabs.find((t) => t.filePath === target && !t.kind);
+    if (tab && isTabDirty(tab)) {
+      // The note is open with changes not saved yet: the text joins them.
+      setTabs((prev) => prev.map((t) => (t.filePath === target ? { ...t, content: next } : t)));
+    } else {
+      await api.createDir(parentFolderOf(target));
+      if (!await api.writeFile(target, next)) {
+        showStatusNote("The note could not be written.");
+        return;
+      }
+      if (tab) setTabs((prev) => prev.map((t) => (t.filePath === target ? { ...t, content: next, savedContent: next } : t)));
+    }
+    invalidateVaultIndex();
+    setSidebarRefresh((k) => k + 1);
+    if (!request.silent) void openFile(target);
+  }, [activeVault, activeTab, handleSwitchVault, openFileAtLine, openFile, handleDailyNote, showStatusNote, settings.newNoteLocation, settings.newNoteFolder, tabs]);
+  useEffect(() => {
+    handleAppRequestRef.current = handleAppRequest;
+  }, [handleAppRequest]);
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (appState !== "app" || !api?.takeAppRequests) return;
+    let busy = false;
+    const pull = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        // Until none are left: one may arrive while another is being carried out.
+        for (;;) {
+          const requests = await api.takeAppRequests();
+          if (requests.length === 0) break;
+          for (const request of requests) await handleAppRequestRef.current(request);
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    void pull();
+    return api.onAppRequest(() => { void pull(); });
+  }, [appState]);
+
   const handleCommandExecute = useCallback((action: HotkeyAction) => {
     const view = editorViewRef.current;
+    // The editor on screen: the reading view has its own.
+    const shownView = () => (viewMode === "view" ? readViewRef.current : editorViewRef.current);
     const actions: Record<HotkeyAction, () => void> = {
       save: handleSave,
       saveAs: handleSaveAs,
@@ -1594,7 +2517,7 @@ export default function Home() {
       toggleOutgoingLinks: () => setShowOutgoing((o) => !o),
       toggleProperties: () => setShowProperties((p) => !p),
       toggleTags: () => setShowTagPane((t) => !t),
-      toggleBookmark: () => { if (activeTab) setBookmarks((b) => toggleBookmark(b, activeTab)); },
+      toggleBookmark: () => { if (activeTab) setBookmarks((b) => toggleBookmarkItem(b, "file", activeTab)); },
       randomNote: async () => { if (activeVault) { const f = await getRandomNote(activeVault.path); if (f) openFile(f); } },
       fileRecovery: () => setShowFileRecovery(true),
       exportPDF: () => { if (currentTab && !currentTab.kind) exportToPDF(content, baseName(currentTab.filePath).replace(/\.md$/i, "") || "note", { columnLayout: settings.pdfColumnLayout, chessboardWidthPercent: settings.pdfChessboardWidth }); },
@@ -1611,9 +2534,24 @@ export default function Home() {
       togglePinTab: () => { if (activeTab) handleTogglePin(activeTab); },
       splitEditor: () => { if (activeTab) handleSplitRight(activeTab); },
       closeSplit: handleCloseSplit,
+      knowledgeIngest: () => openKnowledgeIngest(),
+      newBase: () => { void handleNewBase(); },
+      openWebReader: () => { if (webReaderUrl === null) setWebReaderUrl(""); },
+      openInNewWindow: () => { void openPopout(false); },
+      moveToNewWindow: () => { void openPopout(true); },
+      manageWorkspaces: () => setShowWorkspaces(true),
+      saveWorkspaceLayout: () => {
+        // With a layout in use, this saves over it; otherwise it asks for a name.
+        if (layoutStore.active) saveLayoutAs(layoutStore.active);
+        else setShowWorkspaces(true);
+      },
+      revealActiveFile: () => { if (activeTab) { if (sidebarCollapsed) handleToggleSidebar(); revealInFileList(activeTab); } },
+      collapseAllFolders: () => setExpandedFolders([]),
+      foldAll: () => { const v = shownView(); if (v) foldAllHeadingsAndLists(v); },
+      unfoldAll: () => { const v = shownView(); if (v) unfoldAll(v); },
     };
     actions[action]?.();
-  }, [handleSave, handleSaveAs, handleNewFile, handleNewFolder, handleOpenFile, activeTab, tabs, closeTab, handleCloseAllTabs, handleCloseOtherTabs, handleDeleteFile, handleGitSync, handleToggleFullscreen, handleToggleSidebar, handleZenMode, activeVault, openFile, content, currentTab, handleInsertToc, handleUpdateToc, handleFocusMode, handlePublish, handleTogglePin, handleSplitRight, handleCloseSplit]);
+  }, [handleSave, handleSaveAs, handleNewFile, handleNewFolder, handleOpenFile, activeTab, tabs, closeTab, handleCloseAllTabs, handleCloseOtherTabs, handleDeleteFile, handleGitSync, handleToggleFullscreen, handleToggleSidebar, handleZenMode, activeVault, openFile, content, currentTab, handleInsertToc, handleUpdateToc, handleFocusMode, handlePublish, handleTogglePin, handleSplitRight, handleCloseSplit, openKnowledgeIngest, viewMode, layoutStore, saveLayoutAs, handleNewBase, openPopout, webReaderUrl, setWebReaderUrl, sidebarCollapsed, revealInFileList, settings.pdfColumnLayout, settings.pdfChessboardWidth]);
 
   // ============================================================
   // Recent commands handler
@@ -1646,6 +2584,10 @@ export default function Home() {
   const handleSettingsChange = useCallback(async (newSettings: AppSettings) => {
     settingsRef.current = newSettings;
     setSettings(newSettings);
+    // The sync settings in it are the open vault's, and are kept as that
+    // vault's. When they were nobody's, they are not kept at all.
+    const syncVault = syncVaultIdRef.current;
+    if (syncVault) setVaultSync({ vaultId: syncVault, sync: pickVaultSync(newSettings) });
     applySettings(newSettings);
     // Apply theme if changed
     if (newSettings.theme) {
@@ -1662,8 +2604,7 @@ export default function Home() {
     }
     if (window.electronAPI) {
       const stored = await window.electronAPI.loadSettings();
-      const { ...appFields } = newSettings;
-      await window.electronAPI.saveSettings({ ...stored, ...appFields });
+      await window.electronAPI.saveSettings(settingsToStore(stored, newSettings, syncVault));
     }
   }, [activeVault]);
 
@@ -1680,7 +2621,7 @@ export default function Home() {
       fontSizeSaveRef.current = setTimeout(async () => {
         if (!window.electronAPI) return;
         const stored = await window.electronAPI.loadSettings();
-        await window.electronAPI.saveSettings({ ...stored, ...nextSettings });
+        await window.electronAPI.saveSettings(settingsToStore(stored, nextSettings, syncVaultIdRef.current));
       }, 250);
     }
   }, []);
@@ -1693,14 +2634,17 @@ export default function Home() {
     return hotkeys.find((h) => h.action === action)?.keys ?? "";
   }, [hotkeys]);
 
+  // The editor checks these so it does not also act on an app shortcut's keys.
+  useEffect(() => {
+    setActiveHotkeys(hotkeys);
+  }, [hotkeys]);
+
   useEffect(() => {
     if (appState !== "app") return;
     // Don't capture hotkeys when a modal is open (settings handles its own)
-    if (showSettings) return;
+    if (showSettings || showKnowledgeIngest) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      const view = editorViewRef.current;
-
       // Support both the main keyboard and numpad variants. Tauri does not
       // provide browser zoom controls, so these adjust the editor font size.
       const primaryModifier = e.ctrlKey || e.metaKey;
@@ -1712,103 +2656,33 @@ export default function Home() {
         return;
       }
 
-      // Map actions to handlers
-      const actions: Record<HotkeyAction, () => void> = {
-        // File
-        save: handleSave,
-        saveAs: handleSaveAs,
-        newFile: handleNewFile,
-        newFolder: handleNewFolder,
-        openFile: handleOpenFile,
-        closeTab: () => { if (activeTab) closeTab(activeTab); },
-        closeAllTabs: handleCloseAllTabs,
-        closeOtherTabs: handleCloseOtherTabs,
-        deleteFile: handleDeleteFile,
-        // Navigation
-        nextTab: () => {
-          if (tabs.length < 2) return;
-          const idx = tabs.findIndex((t) => t.filePath === activeTab);
-          setActiveTab(tabs[(idx + 1) % tabs.length].filePath);
-        },
-        prevTab: () => {
-          if (tabs.length < 2) return;
-          const idx = tabs.findIndex((t) => t.filePath === activeTab);
-          setActiveTab(tabs[(idx - 1 + tabs.length) % tabs.length].filePath);
-        },
-        quickOpen: () => setShowQuickOpen(true),
-        commandPalette: () => setShowCommandPalette(true),
-        // Search
-        findInFile: () => {}, // Handled by CodeMirror
-        findInVault: () => setShowVaultSearch(true),
-        // View
-        toggleSidebar: handleToggleSidebar,
-        toggleViewMode: () => setViewMode((m) => m === "live" ? "view" : m === "view" ? "source" : "live"),
-        toggleFullscreen: handleToggleFullscreen,
-        zenMode: handleZenMode,
-        settings: () => setShowSettings(true),
-        // Edit
-        undo: () => {}, // Handled by CodeMirror
-        redo: () => {}, // Handled by CodeMirror
-        // Formatting
-        toggleBold: () => { if (view) wrapSelection(view, "**", "**"); },
-        toggleItalic: () => { if (view) wrapSelection(view, "*", "*"); },
-        toggleCode: () => { if (view) wrapSelection(view, "`", "`"); },
-        toggleStrikethrough: () => { if (view) wrapSelection(view, "~~", "~~"); },
-        insertLink: () => { if (view) editorInsertLink(view); },
-        insertImage: () => { if (view) editorInsertImage(view); },
-        insertHorizontalRule: () => { if (view) editorInsertHR(view); },
-        insertCodeBlock: () => { if (view) editorInsertCodeBlock(view); },
-        insertBlockquote: () => { if (view) editorInsertBlockquote(view); },
-        insertTaskList: () => { if (view) editorInsertTaskList(view); },
-        insertTable: () => { if (view) editorInsertTable(view); },
-        // Sync
-        gitSync: handleGitSync,
-        // Daily notes
-        // Outline
-        toggleOutline: () => setShowOutline((o) => !o),
-        // New features
-        toggleBacklinks: () => setShowBacklinks((b) => !b),
-        toggleOutgoingLinks: () => setShowOutgoing((o) => !o),
-        toggleProperties: () => setShowProperties((p) => !p),
-        toggleTags: () => setShowTagPane((t) => !t),
-        toggleBookmark: () => { if (activeTab) setBookmarks((b) => toggleBookmark(b, activeTab)); },
-        randomNote: async () => { if (activeVault) { const f = await getRandomNote(activeVault.path); if (f) openFile(f); } },
-        fileRecovery: () => setShowFileRecovery(true),
-        exportPDF: () => { if (currentTab && !currentTab.kind) exportToPDF(content, baseName(currentTab.filePath).replace(/\.md$/i, "") || "note", { columnLayout: settings.pdfColumnLayout, chessboardWidthPercent: settings.pdfChessboardWidth }); },
-        attachments: () => setShowAttachments(true),
-        pluginManager: () => setShowPluginManager(true),
-        cssSnippets: () => setShowCSSSnippets(true),
-        insertToc: handleInsertToc,
-        updateToc: handleUpdateToc,
-        focusMode: handleFocusMode,
-        publishNote: handlePublish,
-        startCollab: () => setShowCollab(true),
-        openTrash: () => setShowTrash(true),
-        importFromApp: () => setShowAppImport(true),
-        togglePinTab: () => { if (activeTab) handleTogglePin(activeTab); },
-        splitEditor: () => { if (activeTab) handleSplitRight(activeTab); },
-        closeSplit: handleCloseSplit,
+      // The same handlers the command palette runs, so a shortcut and its
+      // command cannot drift apart. Only the palette itself differs: it is
+      // already open when it runs a command, and a shortcut has to open it.
+      const run = (action: HotkeyAction) => {
+        if (action === "commandPalette") setShowCommandPalette(true);
+        else handleCommandExecute(action);
       };
 
       for (const binding of hotkeys) {
         // Skip empty bindings and actions handled by CodeMirror natively
         if (!binding.keys) continue;
-        if (binding.action === "findInFile" || binding.action === "undo" || binding.action === "redo") continue;
+        if (EDITOR_NATIVE_ACTIONS.has(binding.action)) continue;
 
         if (matchesHotkey(e, binding.keys)) {
           e.preventDefault();
-          actions[binding.action]?.();
+          run(binding.action);
           return;
         }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [appState, hotkeys, handleSave, handleSaveAs, handleNewFile, handleNewFolder, handleOpenFile, activeTab, tabs, closeTab, showSettings, handleCloseAllTabs, handleCloseOtherTabs, handleDeleteFile, handleGitSync, handleToggleFullscreen, handleToggleSidebar, handleZenMode, activeVault, openFile, content, currentTab, handleInsertToc, handleUpdateToc, handleFocusMode, handlePublish, handleTogglePin, adjustEditorFontSize]);
+  }, [appState, hotkeys, showSettings, showKnowledgeIngest, handleCommandExecute, adjustEditorFontSize]);
 
   // Electron menu events
   useEffect(() => {
-    if (typeof window === "undefined" || !window.electronAPI || appState !== "app") return;
+    if (typeof window === "undefined" || !window.electronAPI || appState !== "app" || showKnowledgeIngest) return;
     const cleanups = [
       window.electronAPI.onMenuSave(handleSave),
       window.electronAPI.onMenuSaveAs(handleSaveAs),
@@ -1817,7 +2691,7 @@ export default function Home() {
       window.electronAPI.onMenuSettings(() => setShowSettings(true)),
     ];
     return () => cleanups.forEach((fn) => fn());
-  }, [appState, handleSave, handleSaveAs, handleNewFile, handleOpenFile]);
+  }, [appState, handleSave, handleSaveAs, handleNewFile, handleOpenFile, showKnowledgeIngest]);
 
   // Folder opening must also work before the first vault has been configured.
   useEffect(() => {
@@ -1902,6 +2776,10 @@ export default function Home() {
   const fileViewFor = (filePath: string, text: string) =>
     matchFileView(corePlugins.contributions.fileViews, relativeVaultPath(activeVaultPath, filePath), text);
   fileViewForTabRef.current = fileViewFor;
+  const coreCommands = corePlugins.contributions.commands;
+  useEffect(() => {
+    openDailyNoteRef.current = () => coreCommands.find((c) => c.key === "calendar:today")?.run();
+  }, [coreCommands]);
   const mainFileView = currentTab && !currentTab.kind && viewMode !== "source" ? fileViewFor(currentTab.filePath, content) : undefined;
   const splitFileView = splitTabState && viewMode !== "source" ? fileViewFor(splitTabState.filePath, splitContent) : undefined;
 
@@ -2052,7 +2930,10 @@ export default function Home() {
           onTogglePin={handleTogglePin}
           onCloseOtherTabs={handleCloseOtherTabs}
           onCloseAllTabs={handleCloseAllTabs}
-          onCloseTabsToRight={(filePath) => {
+          onCloseTabsToRight={async (filePath) => {
+            const idx = tabsRef.current.findIndex((t) => t.filePath === filePath);
+            const closing = tabsRef.current.filter((t, i) => i > idx && !pinnedTabs.has(t.filePath));
+            if (idx === -1 || !(await confirmDiscardUnsaved(closing))) return;
             setTabs((prev) => {
               const idx = prev.findIndex((t) => t.filePath === filePath);
               if (idx === -1) return prev;
@@ -2061,17 +2942,7 @@ export default function Home() {
           }}
           onRevealInSidebar={(filePath) => {
             // Expand parent folders and scroll to file
-            const sep = filePath.includes("\\") ? "\\" : "/";
-            const norm = toPosixPath(filePath);
-            const isUnc = filePath.startsWith("\\\\") || norm.startsWith("//");
-            const cleanNorm = isUnc ? norm.replace(/^\/+/,"") : norm;
-            const parts = cleanNorm.split("/");
-            const folders: string[] = [];
-            const startIdx = isUnc ? 2 : 1;
-            for (let i = startIdx; i < parts.length - 1; i++) {
-              const prefix = isUnc ? `${sep}${sep}` : "";
-              folders.push(prefix + parts.slice(0, i + 1).join(sep));
-            }
+            const folders = ancestorFoldersOf(filePath);
             setExpandedFolders((prev) => {
               const next = new Set(prev);
               for (const f of folders) next.add(f);
@@ -2203,12 +3074,35 @@ export default function Home() {
             onFileOrderChange={setFileOrder}
             refreshTrigger={sidebarRefresh}
             onTrashFile={handleTrashFileFromSidebar}
+            onAnalyzeNote={handleAnalyzeSidebarNote}
+            renamePath={renamePath}
+            onToggleBookmark={(path, isDirectory) =>
+              setBookmarks((b) => toggleBookmarkItem(b, isDirectory ? "folder" : "file", path))
+            }
+            deletedFiles={settings.deletedFiles}
+            fileSort={settings.fileSort}
+            onFileSortChange={(fileSort) => handleSettingsChange({ ...settings, fileSort })}
+            reveal={revealFile}
           />
         )}
 
         {/* Editor */}
-        <div className="flex-1 overflow-hidden bg-[var(--bg-primary)] flex flex-col" data-vault-path={activeVault?.path || ""} onContextMenu={handleEditorContextMenu}>
-          {currentTab && !currentTab.kind ? (
+        <div className="flex-1 overflow-hidden bg-[var(--bg-primary)] flex flex-col" data-vault-path={activeVault?.path || ""} data-open-file={currentTab?.filePath || ""} onContextMenu={handleEditorContextMenu}>
+          {webReaderUrl !== null ? (
+            <WebViewer
+              // One reader: its name lets it keep its history and its place while another tab is in front.
+              tabId="reader"
+              url={webReaderUrl}
+              onNavigate={setWebReaderUrl}
+              onOpenExternal={(url) => { void window.electronAPI?.openExternal(url); }}
+              onSaveNote={saveWebPage}
+              onClose={() => {
+                // Closed for good: its history goes with it. (Loaded this way because the reader is not part of the first page load.)
+                void import("@/components/WebViewer").then((m) => m.forgetWebTab("reader"));
+                setWebReaderUrl(null);
+              }}
+            />
+          ) : currentTab && !currentTab.kind ? (
             <SplitPane
               left={
                 <div className="flex flex-col h-full overflow-hidden">
@@ -2265,11 +3159,11 @@ export default function Home() {
                         onChange={handleContentChange}
                       />
                     ) : viewMode === "view" ? (
-                      <ReadOnlyView content={content} onChange={handleContentChange} />
+                      <ReadOnlyView content={content} onChange={handleContentChange} onViewReady={handleReadViewReady} notePath={currentTab.filePath} />
                     ) : viewMode === "source" ? (
-                      <SourceEditor content={content} onChange={handleContentChange} onViewReady={handleEditorViewReady} adapter={vaultAdapter} wikilinkLabel="path" />
+                      <SourceEditor content={content} onChange={handleContentChange} onViewReady={handleEditorViewReady} adapter={vaultAdapter} wikilinkLabel="path" notePath={currentTab.filePath} />
                     ) : (
-                      <Editor content={content} onChange={handleContentChange} onViewReady={handleEditorViewReady} adapter={vaultAdapter} wikilinkLabel="path" onImageDrop={onImageDrop} focusMode={focusMode} onWikilinkHover={handleWikilinkHover} onWikilinkLeave={handleWikilinkLeave} />
+                      <Editor content={content} onChange={handleContentChange} onViewReady={handleEditorViewReady} adapter={vaultAdapter} wikilinkLabel="path" notePath={currentTab.filePath} onImageDrop={onImageDrop} focusMode={focusMode} onWikilinkHover={handleWikilinkHover} onWikilinkLeave={handleWikilinkLeave} />
                     )}
                   </div>
                 </div>
@@ -2301,11 +3195,11 @@ export default function Home() {
                           onChange={handleSplitContentChange}
                         />
                       ) : viewMode === "view" ? (
-                        <ReadOnlyView content={splitContent} onChange={handleSplitContentChange} />
+                        <ReadOnlyView content={splitContent} onChange={handleSplitContentChange} notePath={splitTabState.filePath} />
                       ) : viewMode === "source" ? (
-                        <SourceEditor content={splitContent} onChange={handleSplitContentChange} adapter={vaultAdapter} wikilinkLabel="path" />
+                        <SourceEditor content={splitContent} onChange={handleSplitContentChange} onViewReady={(view) => { splitEditorViewRef.current = view; }} adapter={vaultAdapter} wikilinkLabel="path" notePath={splitTabState.filePath} />
                       ) : (
-                        <Editor content={splitContent} onChange={handleSplitContentChange} adapter={vaultAdapter} wikilinkLabel="path" onImageDrop={onImageDrop} focusMode={false} />
+                        <Editor content={splitContent} onChange={handleSplitContentChange} onViewReady={(view) => { splitEditorViewRef.current = view; }} adapter={vaultAdapter} wikilinkLabel="path" notePath={splitTabState.filePath} onImageDrop={onImageDrop} focusMode={false} />
                       )}
                     </div>
                   </div>
@@ -2336,6 +3230,8 @@ export default function Home() {
                 </div>
               </div>
             </div>
+          ) : currentTab.kind === "base" && activeVault ? (
+            <BaseView filePath={currentTab.filePath} vaultPath={activeVault.path} onOpenFile={openFile} />
           ) : currentTab.kind === "image" ? (
             <ImageViewer filePath={currentTab.filePath} />
           ) : currentTab.kind === "pdf" && activeVault ? (
@@ -2407,12 +3303,12 @@ export default function Home() {
           onNoteSelect={openFile}
           visible={showTagPane}
         />
-        {(bookmarks.length > 0 || showTagPane) && (
+        {(bookmarkedNotes.length > 0 || showTagPane) && (
           <BookmarksPanel
             notes={bookmarkedNotes}
             currentNoteId={activeTab}
             onNoteSelect={openFile}
-            onBookmarkRemove={(f) => setBookmarks((b) => b.filter((x) => x !== f))}
+            onBookmarkRemove={(f) => setBookmarks((b) => toggleBookmarkItem(b, "file", f))}
             labels={{ hint: t("desktop.bookmarks.hint") }}
           />
         )}
@@ -2447,18 +3343,26 @@ export default function Home() {
                 {activeVault ? activeTab.replace(activeVault.path, "~") : activeTab}
               </span>
             )}
+            {statusNote && (
+              <span className="text-[var(--text-secondary)]" role="status" aria-live="polite">
+                {statusNote}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-3">
             {currentTab && (
-              <span className={isDirty ? "text-[var(--yellow)]" : "text-[var(--green)]"}>
-                {isDirty ? t("shell.status.unsaved") : t("shell.status.saved")}
+              <span
+                className={currentTab.externalConflict ? "text-[var(--red)]" : isDirty ? "text-[var(--yellow)]" : "text-[var(--green)]"}
+                title={currentTab.externalConflict ? "The file changed on disk. Autosave is paused; saving requires confirmation." : undefined}
+              >
+                {currentTab.externalConflict ? "external change" : isDirty ? t("shell.status.unsaved") : t("shell.status.saved")}
               </span>
             )}
             {(activeVault?.gitRemote || settings.extraSyncProvider !== "none") && (
               <button
                 onClick={() => performSync()}
                 className={`statusbar-sync${syncStatus === "syncing" ? " syncing" : ""}${syncStatus === "error" ? " sync-error" : ""}`}
-                title={lastSyncTime ? t("desktop.status.lastSynced", { time: lastSyncTime.toLocaleTimeString() }) : t("desktop.status.clickToSync")}
+                title={syncStatus === "error" && syncError ? `Sync failed — click to retry.\n${syncError}` : lastSyncTime ? t("desktop.status.lastSynced", { time: lastSyncTime.toLocaleTimeString() }) : t("desktop.status.clickToSync")}
               >
                 <svg width="10" height="10" viewBox="0 0 16 16" fill="none" className={syncStatus === "syncing" ? "spin" : ""}>
                   <path d="M2 8a6 6 0 0110.5-4M14 8a6 6 0 01-10.5 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -2497,6 +3401,12 @@ export default function Home() {
           </div>
         </div>
       )}
+
+      <SyncConflictNotice
+        conflicts={conflictsFor(syncConflicts, activeVault?.path)}
+        onOpen={(filePath) => { void openConflictCopy(filePath); }}
+        onDismiss={() => setSyncConflicts((prev) => dismissConflicts(prev, activeVault?.path))}
+      />
 
       {/* Settings */}
       {showSettings && (
@@ -2555,6 +3465,16 @@ export default function Home() {
       )}
 
       {/* Vault search (Ctrl+Shift+F) */}
+      {showWorkspaces && activeVault && (
+        <WorkspacesModal
+          store={layoutStore}
+          onSave={saveLayoutAs}
+          onLoad={(name) => { void loadLayout(name); }}
+          onRename={(from, to) => changeLayouts((store) => renameLayout(store, from, to))}
+          onDelete={(name) => changeLayouts((store) => removeLayout(store, name))}
+          onClose={() => setShowWorkspaces(false)}
+        />
+      )}
       {showVaultSearch && activeVault && vaultAdapter && (
         <VaultSearch
           adapter={vaultAdapter}
@@ -2610,6 +3530,7 @@ export default function Home() {
       {showAttachments && activeVault && (
         <AttachmentManager
           vaultPath={activeVault.path}
+          notePath={activeTab}
           onInsert={(link) => {
             if (editorViewRef.current) {
               const view = editorViewRef.current;
@@ -2742,6 +3663,19 @@ export default function Home() {
           ))}
         </div>
       ) : null}
+
+      {showKnowledgeIngest && activeVault && (
+        <KnowledgeIngest
+          vaults={vaults}
+          activeVaultId={activeVault.id}
+          initialSource={knowledgeSource}
+          onClose={() => { setShowKnowledgeIngest(false); setKnowledgeSource(null); }}
+          onApplied={handleKnowledgeApplied}
+          isFileDirty={isKnowledgeTargetDirty}
+        />
+      )}
+
+      <ConfirmDialogHost />
     </div>
   );
 }

@@ -2,7 +2,7 @@
  * PDF Export — converts markdown to styled HTML and triggers the browser print dialog.
  */
 
-import { markdownToHTML, preRenderCodeBlocks } from "@noteriv/core/markdown-to-html";
+import { markdownToHTML, preRenderCodeBlocks, wikiLinksForExport } from "@noteriv/core/markdown-to-html";
 
 /**
  * Print stylesheet for PDF export.
@@ -199,7 +199,8 @@ export async function exportToPDF(
   const chessboardWidthPercent = options?.chessboardWidthPercent ?? 75;
 
   // Diagrams and queries drawn by plugins (Mermaid, Dataview…) finish asynchronously: wait for them.
-  const htmlContent = markdownToHTML(content, { preRendered: await preRenderCodeBlocks(content) });
+  // A page that leaves the app has nothing to open [[wiki links]] with: they become text (and pictures).
+  const htmlContent = wikiLinksForExport(markdownToHTML(content, { preRendered: await preRenderCodeBlocks(content) }));
 
   const displayTitle = title.replace(/\.(md|markdown)$/i, "");
 

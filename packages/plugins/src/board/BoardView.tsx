@@ -8,8 +8,11 @@ import {
   removeColumn,
   updateCard,
   toggleCard,
+  hiddenLineCount,
+  metaSource,
   type BoardData,
   type BoardCard,
+  type BoardMeta,
 } from "@noteriv/core/board-utils";
 
 /** Visible text; the plugin builds it from the i18n catalog. */
@@ -44,6 +47,31 @@ const TAG_COLORS: Record<string, string> = {
 
 function getTagColor(tag: string): string {
   return TAG_COLORS[tag.toLowerCase()] || TAG_COLORS.default;
+}
+
+/**
+ * An annotation other than the due date, such as @estimate(90): a plain chip
+ * with the key and the value as they are written in the file.
+ */
+function MetaChip({ meta }: { meta: BoardMeta }) {
+  return (
+    <span
+      title={metaSource(meta)}
+      style={{
+        fontSize: 10, padding: "1px 6px", borderRadius: 10,
+        background: "color-mix(in srgb, var(--text-muted) 13%, transparent)",
+        color: "var(--text-secondary)",
+      }}
+    >
+      <span style={{ color: "var(--text-muted)" }}>{meta.value === "" ? meta.key : `${meta.key}: `}</span>
+      {meta.value}
+    </span>
+  );
+}
+
+/** "1 line that the board does not show", for the delete questions. */
+function hiddenLinesLabel(count: number): string {
+  return `${count} ${count === 1 ? "line" : "lines"} that the board does not show`;
 }
 
 // Movement (px) before a pointer-down becomes a drag. Below this, treat as a click.
@@ -210,6 +238,13 @@ export function BoardView({ content, onChange, labels }: BoardViewProps) {
   }, [board, newCardText, emitChange]);
 
   const handleRemoveCard = useCallback((colId: string, cardId: string) => {
+    // Sub-items and notes under a card are in the file but not on the board,
+    // so deleting the card would take them without a word.
+    const card = board.columns.find((c) => c.id === colId)?.cards.find((c) => c.id === cardId);
+    const hidden = card ? hiddenLineCount(card) : 0;
+    if (card && hidden > 0) {
+      if (!confirm(`Delete "${card.text}"? ${hiddenLinesLabel(hidden)} under this card will be removed with it.`)) return;
+    }
     emitChange(removeCard(board, colId, cardId));
   }, [board, emitChange]);
 
@@ -239,8 +274,14 @@ export function BoardView({ content, onChange, labels }: BoardViewProps) {
 
   const handleRemoveColumn = useCallback((colId: string) => {
     const col = board.columns.find((c) => c.id === colId);
-    if (col && col.cards.length > 0) {
-      if (!confirm(labels.confirmDeleteColumn(col.title, col.cards.length))) return;
+    const hidden = col ? hiddenLineCount(col) : 0;
+    if (col && (col.cards.length > 0 || hidden > 0)) {
+      // Sub-items and notes under the cards are in the file but not on the board: say so before they go.
+      const question = col.cards.length > 0
+        ? labels.confirmDeleteColumn(col.title, col.cards.length)
+        : `Delete "${col.title}"?`;
+      const lines = hidden > 0 ? ` ${hiddenLinesLabel(hidden)} will be removed with it.` : "";
+      if (!confirm(question + lines)) return;
     }
     emitChange(removeColumn(board, colId));
   }, [board, emitChange, labels]);
@@ -377,7 +418,7 @@ export function BoardView({ content, onChange, labels }: BoardViewProps) {
                         >{card.text}</span>
                       )}
 
-                      {/* Tags & due date */}
+                      {/* Tags, annotations & due date */}
                       <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
                         {card.tags.map((tag) => (
                           <span key={tag} style={{
@@ -385,6 +426,9 @@ export function BoardView({ content, onChange, labels }: BoardViewProps) {
                             background: `color-mix(in srgb, ${getTagColor(tag)} 13%, transparent)`,
                             color: getTagColor(tag),
                           }}>#{tag}</span>
+                        ))}
+                        {(card.meta ?? []).map((meta, i) => (
+                          <MetaChip key={`${meta.key}-${i}`} meta={meta} />
                         ))}
                         {card.dueDate && (
                           <span style={{
@@ -508,7 +552,7 @@ export function BoardView({ content, onChange, labels }: BoardViewProps) {
                     textDecoration: draggedCard.completed ? "line-through" : "none",
                     wordBreak: "break-word",
                   }}>{draggedCard.text}</span>
-                  {(draggedCard.tags.length > 0 || draggedCard.dueDate) && (
+                  {(draggedCard.tags.length > 0 || (draggedCard.meta ?? []).length > 0 || draggedCard.dueDate) && (
                     <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
                       {draggedCard.tags.map((tag) => (
                         <span key={tag} style={{
@@ -516,6 +560,9 @@ export function BoardView({ content, onChange, labels }: BoardViewProps) {
                           background: `color-mix(in srgb, ${getTagColor(tag)} 13%, transparent)`,
                           color: getTagColor(tag),
                         }}>#{tag}</span>
+                      ))}
+                      {(draggedCard.meta ?? []).map((meta, i) => (
+                        <MetaChip key={`${meta.key}-${i}`} meta={meta} />
                       ))}
                       {draggedCard.dueDate && (
                         <span style={{

@@ -24,7 +24,7 @@ import MarkdownPreview from '@/components/MarkdownPreview';
 import BoardView from '@/components/BoardView';
 import { listAllMarkdownFiles } from '@/lib/file-system';
 import { lintMarkdown, LintWarning } from '@/lib/markdown-lint';
-import { isBoardContent } from '@noteriv/core/board-utils';
+import { isBoardContent, isBoardFile } from '@noteriv/core/board-utils';
 import { renameNote, resolveWikiLink } from '@/lib/wiki-links';
 import { useT } from '@/lib/i18n';
 
@@ -39,6 +39,7 @@ export default function EditorScreen() {
     setContent,
     setCurrentFile,
     saveFile,
+    flushFile,
     isDirty,
     settings,
     workspace,
@@ -48,7 +49,10 @@ export default function EditorScreen() {
     applyPathMoves,
   } = useApp();
   const { isEnabled } = useCorePlugins();
-  const showBoard = isEnabled('board') && isBoardContent(content);
+  // A board is a file named *.board.md or one whose front matter says
+  // "board: true", as on the desktop.
+  const showBoard =
+    isEnabled('board') && ((!!currentFile && isBoardFile(currentFile)) || isBoardContent(content));
 
   const [menuVisible, setMenuVisible] = useState(false);
   const [renameVisible, setRenameVisible] = useState(false);
@@ -69,11 +73,11 @@ export default function EditorScreen() {
   }, [siblingNotes, currentFile]);
 
   const navigateToNote = useCallback(async (notePath: string) => {
-    if (isDirty) await saveFile();
+    flushFile();
     hasLoaded.current = false;
     setCurrentFile(null);
     router.replace({ pathname: '/editor', params: { path: notePath } });
-  }, [isDirty, saveFile, setCurrentFile, router]);
+  }, [flushFile, setCurrentFile, router]);
 
   const swipeGesture = Gesture.Pan()
     .activeOffsetX([-30, 30])
@@ -96,6 +100,15 @@ export default function EditorScreen() {
     }
   }, [path, setCurrentFile]);
 
+  // Leaving the note saves it. flushFile writes the text that is on the
+  // screen now; this used to save the text of an older render when it was
+  // reached through the system back button.
+  const handleBack = useCallback(async () => {
+    flushFile();
+    setCurrentFile(null);
+    router.back();
+  }, [flushFile, setCurrentFile, router]);
+
   // Handle hardware back button
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
@@ -106,15 +119,7 @@ export default function EditorScreen() {
       }
     );
     return () => subscription.remove();
-  }, [isDirty]);
-
-  const handleBack = useCallback(async () => {
-    if (isDirty) {
-      await saveFile();
-    }
-    setCurrentFile(null);
-    router.back();
-  }, [isDirty, saveFile, setCurrentFile, router]);
+  }, [handleBack]);
 
   const handleSave = useCallback(async () => {
     const ok = await saveFile();
@@ -166,11 +171,11 @@ export default function EditorScreen() {
     if (!vault) return;
     const resolved = await resolveWikiLink(name, vault.path, currentFile);
     if (resolved) {
-      if (isDirty) await saveFile();
+      flushFile();
       setCurrentFile(null);
       router.push({ pathname: '/editor', params: { path: resolved } });
     }
-  }, [vault, currentFile, isDirty, saveFile, setCurrentFile, router]);
+  }, [vault, currentFile, flushFile, setCurrentFile, router]);
 
   const handleLint = useCallback(async () => {
     setMenuVisible(false);
@@ -649,7 +654,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 12,
   },
   menuOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     top: 56,
     zIndex: 99,
   },

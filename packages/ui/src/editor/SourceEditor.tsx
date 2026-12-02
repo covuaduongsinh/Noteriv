@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import type { VaultAdapter } from "@noteriv/core/vault-adapter";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } from "@codemirror/view";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -14,6 +14,9 @@ import { tags } from "@lezer/highlight";
 import { wikilinkAutocompletion, type WikilinkLabel } from "./wikilink-completion";
 import { prefsCompartment, prefsExtension, type EditorPrefs } from "./editor-prefs";
 import { inlineEditExtension } from "./inline-edit-extension";
+import { replaceDocument } from "./replace-document";
+import { folding, multipleCursors } from "./editor-extensions";
+import { notePathSetting } from "../markdown/note-path";
 
 const sourceHighlight = HighlightStyle.define([
   { tag: tags.heading1, color: "var(--accent)", fontWeight: "bold", fontSize: "1.2em" },
@@ -22,7 +25,7 @@ const sourceHighlight = HighlightStyle.define([
   { tag: tags.strong, fontWeight: "bold" },
   { tag: tags.emphasis, fontStyle: "italic" },
   { tag: tags.strikethrough, textDecoration: "line-through" },
-  { tag: tags.monospace, color: "var(--mauve)", fontFamily: "monospace" },
+  { tag: tags.monospace, color: "var(--mauve)" },
   { tag: tags.link, color: "var(--accent)" },
   { tag: tags.url, color: "var(--accent)", opacity: "0.7" },
   { tag: tags.quote, color: "var(--text-secondary)" },
@@ -54,14 +57,18 @@ export interface SourceEditorProps {
   adapter?: VaultAdapter | null;
   /** How `[[` suggestions are named; see WikilinkLabel. */
   wikilinkLabel?: WikilinkLabel;
+  /** The full path of the note being edited: a link in it can be a path from its folder. */
+  notePath?: string;
   className?: string;
   /** Spell check and tab size, applied live. Unset keeps CodeMirror's defaults. */
   prefs?: EditorPrefs;
 }
 
-export default function SourceEditor({ content, onChange, onViewReady, adapter = null, wikilinkLabel = "name", className = "", prefs }: SourceEditorProps) {
+export default function SourceEditor({ content, onChange, onViewReady, adapter = null, wikilinkLabel = "name", notePath, className = "", prefs }: SourceEditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const historyConfig = useRef(new Compartment());
+  const [noteSetting] = useState(() => notePathSetting(notePath));
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const adapterRef = useRef(adapter);
@@ -80,10 +87,13 @@ export default function SourceEditor({ content, onChange, onViewReady, adapter =
         lineNumbers(),
         highlightActiveLine(),
         drawSelection(),
+        multipleCursors(),
         closeBrackets(),
-        history(),
+        historyConfig.current.of(history()),
+        noteSetting.extension,
         wikilinkAutocompletion(() => adapterRef.current, wikilinkLabel),
         markdown({ base: markdownLanguage, codeLanguages: languages }),
+        folding("gutter"),
         syntaxHighlighting(sourceHighlight),
         sourceTheme,
         search({ top: true }),
@@ -113,9 +123,20 @@ export default function SourceEditor({ content, onChange, onViewReady, adapter =
     if (!viewRef.current) return;
     const current = viewRef.current.state.doc.toString();
     if (current !== content) {
-      viewRef.current.dispatch({ changes: { from: 0, to: current.length, insert: content } });
+      replaceDocument(viewRef.current, historyConfig.current, content);
     }
   }, [content]);
 
-  return <div ref={editorRef} className={`h-full overflow-hidden ${className}`} />;
+  // The same editor shows whichever note's tab is in front.
+  useEffect(() => {
+    if (viewRef.current) noteSetting.set(viewRef.current, notePath);
+  }, [noteSetting, notePath]);
+
+  return (
+    <div
+      ref={editorRef}
+      data-note-path={notePath}
+      className={`h-full overflow-hidden ${className}`}
+    />
+  );
 }

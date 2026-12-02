@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "@noteriv/ui/styles/katex.css";
+import "./fonts.css";
 import "./globals.css";
 
 export const metadata: Metadata = {

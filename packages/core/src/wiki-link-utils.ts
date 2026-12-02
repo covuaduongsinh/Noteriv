@@ -2,6 +2,105 @@
  * Shared utilities for wiki link parsing, resolution, and backlink scanning.
  */
 
+import { extractHeadings } from "./toc-utils";
+import { folderOf, joinPath } from "./link-resolve";
+
+/** The place inside a note that a wiki link points at. */
+export type WikiAnchor =
+  | { type: "heading"; text: string }
+  | { type: "block"; id: string };
+
+export interface WikiTarget {
+  /** The note part. Empty for a link within the same note, e.g. [[#Heading]]. */
+  file: string;
+  anchor: WikiAnchor | null;
+}
+
+/**
+ * Split a wiki link target (the part before any "|") into the note and the
+ * heading or block it points at:
+ *   "Note"            -> note only
+ *   "Note#Heading"    -> heading
+ *   "Note#^block-id"  -> block
+ *   "#Heading"        -> heading in the current note
+ */
+export function splitWikiTarget(target: string): WikiTarget {
+  const hash = target.indexOf("#");
+  if (hash < 0) return { file: target.trim(), anchor: null };
+
+  const file = target.slice(0, hash).trim();
+  // "Note#H1#H2" narrows down through nested headings; the last one is the target.
+  const fragment = (target.slice(hash + 1).split("#").pop() ?? "").trim();
+  if (!fragment) return { file, anchor: null };
+
+  if (fragment.startsWith("^")) {
+    const id = fragment.slice(1).trim();
+    return { file, anchor: id ? { type: "block", id } : null };
+  }
+  return { file, anchor: { type: "heading", text: fragment } };
+}
+
+/** Compare heading text the way a link refers to it: case, spacing and inline markup ignored. */
+function normalizeHeading(text: string): string {
+  return text
+    .replace(/\s+#+\s*$/, "") // closing hashes: "## Title ##"
+    .replace(/[*_`~=]/g, "") // inline markup
+    .replace(/[#^|[\]]/g, " ") // characters a link target cannot contain
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** Number of lines taken by YAML frontmatter at the top of a note, or 0. */
+export function frontmatterLineCount(lines: string[]): number {
+  if (lines[0]?.trim() !== "---") return 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].trim() === "---") return i + 1;
+  }
+  return 0;
+}
+
+/**
+ * Find the 1-based line a wiki link anchor points at, or null when the note
+ * has no such heading or block.
+ */
+export function findAnchorLine(content: string, anchor: WikiAnchor): number | null {
+  const lines = content.split("\n");
+  const skip = frontmatterLineCount(lines);
+
+  if (anchor.type === "heading") {
+    const want = normalizeHeading(anchor.text);
+    if (!want) return null;
+    const hit = extractHeadings(content).find(
+      (h) => h.line > skip && normalizeHeading(h.text) === want
+    );
+    return hit ? hit.line : null;
+  }
+
+  const id = anchor.id.toLowerCase();
+  let inCodeBlock = false;
+  for (let i = skip; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^(```|~~~)/.test(line)) {
+      inCodeBlock = !inCodeBlock;
+      continue;
+    }
+    if (inCodeBlock) continue;
+
+    const match = line.match(/(?:^|\s)\^([A-Za-z0-9-]+)\s*$/);
+    if (!match || match[1].toLowerCase() !== id) continue;
+
+    // An id on a line of its own labels the block above it.
+    if (line.trim() === `^${match[1]}`) {
+      for (let j = i - 1; j >= skip; j--) {
+        if (lines[j].trim()) return j + 1;
+      }
+    }
+    return i + 1;
+  }
+  return null;
+}
+
 export interface ParsedWikiLink {
   filename: string;
   display: string | null;
@@ -39,6 +138,79 @@ export function parseWikiLink(text: string): ParsedWikiLink {
     filename: text.trim(),
     display: null,
   };
+}
+
+/** How a link's note part is compared: `\\` read as `/`, extension dropped, lower case. */
+export function linkKey(text: string): string {
+  return text.replace(/\\/g, "/").replace(/\.(md|markdown)$/i, "").toLowerCase();
+}
+
+/**
+ * The note a wiki link's note part points at: the first note, in listing
+ * order, whose name or whole path inside the vault matches. This is where a
+ * click on the link goes.
+ *
+ * The backend has a second copy of this rule (`src-tauri/src/links.rs`),
+ * which it uses to rewrite links when a note is renamed. Both are tested
+ * against `__fixtures__/link-resolution.json`; change them together.
+ */
+export function findLinkedNote<T extends { filePath: string; relativePath?: string }>(
+  files: T[],
+  target: string
+): T | null {
+  const wanted = linkKey(target.trim());
+  if (!wanted) return null;
+  return (
+    files.find((f) => {
+      const name = linkKey(f.filePath.replace(/\\/g, "/").split("/").pop() || "");
+      return name === wanted || linkKey(f.relativePath ?? "") === wanted;
+    }) ?? null
+  );
+}
+
+/**
+ * As `findLinkedNote`, for a link written in the note at `from` (its path
+ * inside the vault). A target that starts with "./" or "../" is a path from
+ * that note's folder; when no note is there, and for every other target,
+ * the note is found by name or by its whole path, as above.
+ */
+export function findLinkedNoteFrom<T extends { filePath: string; relativePath?: string }>(
+  files: T[],
+  from: string,
+  target: string
+): T | null {
+  const path = target.trim().replace(/\\/g, "/");
+  if (path.startsWith("./") || path.startsWith("../")) {
+    const place = joinPath(folderOf(from.replace(/\\/g, "/")), path);
+    const wanted = place ? linkKey(place) : "";
+    const beside = wanted ? files.find((f) => linkKey(f.relativePath ?? "") === wanted) : undefined;
+    if (beside) return beside;
+  }
+  return findLinkedNote(files, target);
+}
+
+/**
+ * The file a link to something other than a note points at, such as
+ * `[[paper.pdf]]`: by its path inside the vault, or failing that by its
+ * name, with the shallowest file winning a shared name. `files` are paths
+ * inside the vault with "/". The backend's `links.rs` resolves these the
+ * same way when a file is renamed.
+ */
+export function findLinkedFile(files: string[], target: string): string | null {
+  const wanted = target.trim().replace(/\\/g, "/").toLowerCase();
+  if (!wanted) return null;
+  const exact = files.find((f) => f.toLowerCase() === wanted);
+  if (exact) return exact;
+  const name = wanted.split("/").pop() || wanted;
+  let best: string | null = null;
+  for (const file of files) {
+    if ((file.split("/").pop() || file).toLowerCase() !== name) continue;
+    const depth = file.split("/").length;
+    if (best === null || depth < best.split("/").length || (depth === best.split("/").length && file < best)) {
+      best = file;
+    }
+  }
+  return best;
 }
 
 /**
@@ -89,9 +261,10 @@ export async function findBacklinks(
   const backlinks: Backlink[] = [];
   // Strip .md for matching
   const targetBase = targetFileName.replace(/\.md$/i, "");
-  // Match [[targetBase]], [[targetBase|...]], ![[targetBase]], ![[targetBase|...]]
+  // Match [[targetBase]], [[targetBase#heading]], [[targetBase|...]] and the
+  // ![[...]] embed forms of each.
   const regex = new RegExp(
-    `!?\\[\\[${escapeRegex(targetBase)}(?:\\|[^\\]]*)?\\]\\]`,
+    `!?\\[\\[${escapeRegex(targetBase)}(?:#[^\\]|]*)?(?:\\|[^\\]]*)?\\]\\]`,
     "gi"
   );
 

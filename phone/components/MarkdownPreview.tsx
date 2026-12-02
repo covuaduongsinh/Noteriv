@@ -8,9 +8,9 @@ import {
   Platform,
   Image,
   LayoutChangeEvent,
+  type ScrollViewInstance,
 } from 'react-native';
 import { WebView } from 'react-native-webview';
-import * as FileSystem from 'expo-file-system';
 import { useTheme } from '@/context/ThemeContext';
 import { useCorePlugins } from '@/context/CorePluginsContext';
 import { parseQuery, executeQuery, parseNoteData, QueryResult } from '@noteriv/core/dataview';
@@ -252,7 +252,7 @@ type BlockNode =
   | { type: 'paragraph'; text: string; line: number }
   | { type: 'code_block'; language: string; code: string; line: number }
   | { type: 'blockquote'; lines: string[]; line: number }
-  | { type: 'callout'; kind: string; title: string; lines: string[]; line: number }
+  | { type: 'callout'; kind: string; title: string; fold: '+' | '-' | null; lines: string[]; line: number }
   | { type: 'hr'; line: number }
   | { type: 'ul'; items: { text: string; checked: boolean | null }[]; line: number }
   | { type: 'ol'; items: { text: string; num: number }[]; line: number }
@@ -362,11 +362,14 @@ function parseBlocks(content: string): BlockNode[] {
       continue;
     }
 
-    // Callout (> [!TYPE] ...)
-    const calloutMatch = line.match(/^>\s*\[!(\w+)\]\s*(.*)?$/);
+    // Callout: `> [!type]`, a `+` or `-` straight after it for one that can be
+    // folded, then the title. The desktop reads the header the same way
+    // (CALLOUT_HEADER in desktop/src/components/markdown/callout-folds.ts).
+    const calloutMatch = line.match(/^>\s*\[!(\w+)\]([+-])?\s*(.*)$/);
     if (calloutMatch) {
       const kind = calloutMatch[1].toLowerCase();
-      const title = calloutMatch[2] || kind.charAt(0).toUpperCase() + kind.slice(1);
+      const fold = (calloutMatch[2] as '+' | '-' | undefined) ?? null;
+      const title = calloutMatch[3] || kind.charAt(0).toUpperCase() + kind.slice(1);
       const contentLines: string[] = [];
       const startLine = i;
       i++;
@@ -374,7 +377,7 @@ function parseBlocks(content: string): BlockNode[] {
         contentLines.push(lines[i].replace(/^>\s?/, ''));
         i++;
       }
-      blocks.push({ type: 'callout', kind, title, lines: contentLines, line: startLine });
+      blocks.push({ type: 'callout', kind, title, fold, lines: contentLines, line: startLine });
       continue;
     }
 
@@ -829,26 +832,28 @@ function EmbedBlock({
   const [embedContent, setEmbedContent] = useState<string | null>(null);
 
   useEffect(() => {
+    let current = true;
     async function load() {
       const base = vaultPath.endsWith('/') ? vaultPath : vaultPath + '/';
       const candidates = [
         base + name,
         base + name + '.md',
-        ...name.includes('/') ? [] : await findInVault(base, name),
+        ...(name.includes('/') ? [] : await findInVault(vaultPath, name)),
       ];
       for (const path of candidates) {
-        try {
-          const info = await FileSystem.getInfoAsync(path);
-          if (info.exists) {
-            const text = await FileSystem.readAsStringAsync(path);
-            setEmbedContent(text);
-            return;
-          }
-        } catch {}
+        // readFile gives null for a file that is not there.
+        const text = await readFile(path);
+        if (text !== null) {
+          if (current) setEmbedContent(text);
+          return;
+        }
       }
-      setEmbedContent(null);
+      if (current) setEmbedContent(null);
     }
     load();
+    return () => {
+      current = false;
+    };
   }, [name, vaultPath]);
 
   if (embedContent === null) {
@@ -869,24 +874,15 @@ function EmbedBlock({
   );
 }
 
-async function findInVault(base: string, name: string): Promise<string[]> {
-  try {
-    const items = await FileSystem.readDirectoryAsync(base);
-    const results: string[] = [];
-    for (const item of items) {
-      const full = base + item;
-      const info = await FileSystem.getInfoAsync(full);
-      if (info.isDirectory) {
-        const nested = await findInVault(full + '/', name);
-        results.push(...nested);
-      } else if (item === name || item === name + '.md') {
-        results.push(full);
-      }
-    }
-    return results;
-  } catch {
-    return [];
-  }
+/**
+ * The notes anywhere in the vault that have this name, with or without its
+ * ".md". This used the file library's old functions (getInfoAsync and the
+ * like), which throw since Expo SDK 54, so an embedded note was never found.
+ */
+async function findInVault(vaultPath: string, name: string): Promise<string[]> {
+  const wanted = name.replace(/\.(md|markdown)$/i, '');
+  const files = await listAllMarkdownFiles(vaultPath);
+  return files.filter((file) => file.fileName === wanted).map((file) => file.filePath);
 }
 
 function DataviewBlock({ code, vaultPath, fontSize, colors }: {
@@ -981,6 +977,47 @@ function EmbedBlockItem({ block, fontSize, colors, onLinkPress, onWikiLinkPress 
   return null;
 }
 
+/**
+ * A callout. One written `> [!tip]-` or `> [!tip]+` can be folded: it starts
+ * closed for "-" and open for "+", and a tap on its title folds or opens it.
+ * The fold is only on the screen; the note is not changed.
+ */
+function CalloutBlock({
+  title,
+  fold,
+  accentColor,
+  children,
+}: {
+  title: string;
+  fold: '+' | '-' | null;
+  accentColor: string;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(fold !== '-');
+  const header = (
+    <Text style={[styles.calloutTitle, { color: accentColor }, !open && { marginBottom: 0 }]}>
+      {title}
+      {fold ? (open ? '  \u25BE' : '  \u25B8') : ''}
+    </Text>
+  );
+  return (
+    <View style={[styles.callout, { borderLeftColor: accentColor, backgroundColor: accentColor + '10' }]}>
+      {fold ? (
+        <TouchableOpacity
+          onPress={() => setOpen((o) => !o)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+        >
+          {header}
+        </TouchableOpacity>
+      ) : (
+        header
+      )}
+      {open && children}
+    </View>
+  );
+}
+
 export default function MarkdownPreview({
   content,
   fontSize,
@@ -994,7 +1031,7 @@ export default function MarkdownPreview({
   const dataviewOn = isEnabled('dataview');
   const blocks = useMemo(() => parseBlocks(content), [content]);
   const lineHeight = fontSize * 1.65;
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const headingYMap = useRef<Map<number, number>>(new Map());
 
   // Maps a fenced code-block language (lowercased) to the absolute path of
@@ -1167,13 +1204,7 @@ export default function MarkdownPreview({
         case 'callout': {
           const accentColor = calloutColors[block.kind] || colors.blue;
           return (
-            <View
-              key={index}
-              style={[styles.callout, { borderLeftColor: accentColor, backgroundColor: accentColor + '10' }]}
-            >
-              <Text style={[styles.calloutTitle, { color: accentColor }]}>
-                {block.title}
-              </Text>
+            <CalloutBlock key={index} title={block.title} fold={block.fold} accentColor={accentColor}>
               {block.lines.map((line, li) => (
                 <InlineText
                   key={li}
@@ -1185,7 +1216,7 @@ export default function MarkdownPreview({
                   style={{ color: colors.textSecondary, lineHeight: lineHeight * 0.95 }}
                 />
               ))}
-            </View>
+            </CalloutBlock>
           );
         }
 

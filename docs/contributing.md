@@ -32,6 +32,7 @@ For a feature, describe the problem it solves before the solution you have in mi
 | `e2e/` | End-to-end tests (Playwright) and the desktop smoke test |
 | `mcp/` | The [MCP server](mcp/index.md) |
 | `extension/` | The browser extension that clips pages to the desktop app |
+| `phone/` | The [Android app](mobile/android-app.md) (Expo, React Native; its own lockfile, not an npm workspace) |
 
 ## Development setup
 
@@ -46,6 +47,8 @@ npm run build:web           # production build of the web app
 
 cd web/server && npm install && npm run dev     # the API (its own lockfile)
 cd desktop && npm run dev                       # the desktop app (Next.js + Tauri)
+cd phone && npm install && npx expo start       # the Android app (its own lockfile; Node.js 22.15 or later)
+cd phone && npm test                            # its unit tests (node --test, no phone needed)
 ```
 
 End-to-end tests run against a production build of the web app and a running API; see `e2e/README.md`. `npm run e2e` runs them.
@@ -56,7 +59,7 @@ End-to-end tests run against a production build of the web app and a running API
 - **Interface text goes in the catalogs**, `packages/ui/src/i18n/locales/en.json` and `vi.json`, never hard-coded; a test fails when a key is missing from either.
 - **Commit messages** are in English, in the form `feat(area): …`, `fix(area): …`, `docs: …`.
 - Code copied from another project must be recorded in `NOTICE.md` at the time it is copied.
-- The maintainers' handbook (Vietnamese) is [`docs/dev/so-tay.md`](dev/so-tay.md); plans and session records are in `docs/plans/`.
+- The maintainers' handbook (Vietnamese) is `docs/dev/so-tay.md`; plans and session records are in `docs/plans/`.
 
 ## Plugins, themes and snippets
 

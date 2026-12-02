@@ -1,18 +1,19 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, createContext, useContext } from "react";
+import { FILE_SORTS, sortFileEntries, type FileSort } from "@/lib/file-list";
+import { childPath, fileNameOf, noteTitleOf, parentFolderOf } from "@/lib/file-path";
+import { FILE_LIST_DRAG } from "@/lib/drag-kinds";
 import ContextMenu, { ContextMenuItem } from "./ContextMenu";
 import { t } from "@noteriv/ui/i18n";
 import { useLocale } from "@noteriv/ui/i18n/react";
+import { confirmDialog } from "./ConfirmDialog";
 
 interface FileEntry {
   name: string;
   path: string;
   isDirectory: boolean;
 }
-
-/** Folder part of a path. Windows paths from the file listing end in `\name` even when the vault path uses `/`. */
-const parentOf = (p: string) => p.substring(0, Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")));
 
 interface SidebarProps {
   vault: Vault | null;
@@ -21,6 +22,8 @@ interface SidebarProps {
   onFileDelete: (filePath: string) => void;
   onFileRename: (oldPath: string, newPath: string) => void;
   onMoveFile: (sourcePath: string, destDir: string) => void;
+  /** Renames a file or folder, updating links to it. Falls back to a plain rename when absent. */
+  renamePath?: (oldPath: string, newPath: string) => Promise<boolean>;
   onNewFile: () => void;
   onNewFolder: () => void;
   collapsed: boolean;
@@ -33,6 +36,16 @@ interface SidebarProps {
   onFileOrderChange: (order: Record<string, string[]>) => void;
   refreshTrigger?: number;
   onTrashFile?: (filePath: string) => void;
+  /** Where a deleted file goes: the app's own trash, or the system's. */
+  deletedFiles?: "noteriv" | "system";
+  onAnalyzeNote?: (filePath: string) => void;
+  /** Adds or removes a bookmark for a note or a folder. */
+  onToggleBookmark?: (path: string, isDirectory: boolean) => void;
+  /** How the list is ordered, and what to do when the user picks another order. */
+  fileSort?: FileSort;
+  onFileSortChange?: (sort: FileSort) => void;
+  /** A file to scroll to; `tick` changes each time it is asked for. */
+  reveal?: { path: string; tick: number } | null;
 }
 
 interface ContextMenuData {
@@ -53,17 +66,11 @@ type DropIndicator = {
   dirPath: string;
 };
 
-function sortEntries(entries: FileEntry[], order: string[] | undefined): FileEntry[] {
-  if (!order || order.length === 0) return entries;
-  const orderMap = new Map(order.map((name, i) => [name, i]));
-  return [...entries].sort((a, b) => {
-    const ai = orderMap.get(a.name);
-    const bi = orderMap.get(b.name);
-    if (ai !== undefined && bi !== undefined) return ai - bi;
-    if (ai !== undefined) return -1;
-    if (bi !== undefined) return 1;
-    return 0;
-  });
+/** The order the file list is in, for every folder at every depth. */
+const FileSortContext = createContext<FileSort>("manual");
+
+function sortEntries(entries: FileEntry[], order: string[] | undefined, sort: FileSort = "manual"): FileEntry[] {
+  return sortFileEntries(entries, sort, order);
 }
 
 function FolderItem({
@@ -164,7 +171,8 @@ function FolderItem({
     if (!isRenaming) didFocusRef.current = false;
   }, [isRenaming, renameValue]);
 
-  const sorted = sortEntries(children, fileOrder[entry.path]);
+  const fileSort = useContext(FileSortContext);
+  const sorted = sortEntries(children, fileOrder[entry.path], fileSort);
 
   const isFolderDropTarget = entry.isDirectory && dropIndicator?.type === "into" && dropIndicator.dirPath === entry.path;
   const showDropLineBefore = dropIndicator?.type === "between" && dropIndicator.dirPath === parentDir && dropIndicator.index === index;
@@ -320,6 +328,7 @@ export default function Sidebar({
   onFileDelete,
   onFileRename,
   onMoveFile,
+  renamePath,
   onNewFile,
   onNewFolder,
   collapsed,
@@ -332,6 +341,12 @@ export default function Sidebar({
   onFileOrderChange,
   refreshTrigger,
   onTrashFile,
+  deletedFiles = "noteriv",
+  onAnalyzeNote,
+  onToggleBookmark,
+  fileSort = "manual",
+  onFileSortChange,
+  reveal,
 }: SidebarProps) {
   useLocale();
   const [entries, setEntries] = useState<FileEntry[]>([]);
@@ -357,6 +372,42 @@ export default function Sidebar({
     setRefreshKey((k) => k + 1);
   }, [refreshEntries, refreshTrigger]);
 
+  const [showSortMenu, setShowSortMenu] = useState(false);
+  // The sort menu closes on a click anywhere else and on Escape.
+  useEffect(() => {
+    if (!showSortMenu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Element | null;
+      if (!target?.closest?.(".sidebar-sort-menu, [aria-haspopup='menu']")) setShowSortMenu(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowSortMenu(false);
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [showSortMenu]);
+
+  // Scroll to a file the app wants shown. Its folders are opened by the app
+  // first, so the row may take a moment to exist.
+  const revealPath = reveal?.path;
+  const revealTick = reveal?.tick;
+  useEffect(() => {
+    if (!revealPath) return;
+    let tries = 0;
+    const timer = setInterval(() => {
+      const row = Array.from(document.querySelectorAll<HTMLElement>("[data-filepath]")).find(
+        (el) => el.getAttribute("data-filepath") === revealPath
+      );
+      if (row) row.scrollIntoView({ block: "nearest" });
+      if (row || ++tries > 10) clearInterval(timer);
+    }, 80);
+    return () => clearInterval(timer);
+  }, [revealPath, revealTick]);
+
   const toggleFolder = useCallback((folderPath: string) => {
     onExpandedFoldersChange(
       expandedFolders.includes(folderPath)
@@ -369,7 +420,8 @@ export default function Sidebar({
   const handleDragStart = useCallback((e: React.DragEvent, entry: FileEntry, parentDir: string) => {
     dragSourceRef.current = { entry, parentDir };
     e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", entry.path);
+    // Not as text, which would be typed into a note the row is let go over.
+    e.dataTransfer.setData(FILE_LIST_DRAG, entry.path);
     if (e.currentTarget instanceof HTMLElement) e.currentTarget.style.opacity = "0.4";
   }, []);
 
@@ -407,7 +459,7 @@ export default function Sidebar({
     filesToMove.add(source.entry.path);
 
     for (const filePath of filesToMove) {
-      const parent = parentOf(filePath);
+      const parent = parentFolderOf(filePath);
       if (parent === folderPath) continue;
       onMoveFile(filePath, folderPath);
     }
@@ -431,7 +483,7 @@ export default function Sidebar({
       return;
     }
     const { dirPath, index } = indicator;
-    const sourceParent = parentOf(source.entry.path);
+    const sourceParent = parentFolderOf(source.entry.path);
 
     // Collect all files to move: selected files + dragged file
     const filesToMove = new Set(selectedFiles);
@@ -440,7 +492,7 @@ export default function Sidebar({
     if (sourceParent !== dirPath) {
       // Moving to a different directory — move all selected
       for (const filePath of filesToMove) {
-        const parent = parentOf(filePath);
+        const parent = parentFolderOf(filePath);
         if (parent === dirPath) continue;
         onMoveFile(filePath, dirPath);
       }
@@ -453,7 +505,7 @@ export default function Sidebar({
       // Reorder within same directory (only single file reorder makes sense)
       let currentEntries: FileEntry[] = [];
       if (window.electronAPI) currentEntries = await window.electronAPI.readDir(dirPath);
-      const sorted = sortEntries(currentEntries, fileOrder[dirPath]);
+      const sorted = sortEntries(currentEntries, fileOrder[dirPath], fileSort);
       const names = sorted.map((e) => e.name);
       const fromIdx = names.indexOf(source.entry.name);
       if (fromIdx === -1) return;
@@ -535,15 +587,14 @@ export default function Sidebar({
       const c = await window.electronAPI.readFile(p);
       if (c !== null) {
         contents.push(c);
-        names.push(p.split(/[\\/]/).pop()?.replace(/\.(md|markdown)$/i, "") || "");
+        names.push(noteTitleOf(p));
       }
     }
     if (contents.length < 2) return;
 
     const merged = contents.join("\n\n---\n\n");
     const mergedName = `Merged - ${names[0]} + ${names.length - 1} more.md`;
-    const dir = parentOf(paths[0]);
-    const mergedPath = `${dir}/${mergedName}`;
+    const mergedPath = childPath(parentFolderOf(paths[0]), mergedName);
     await window.electronAPI.writeFile(mergedPath, merged);
     await refreshEntries();
     setSelectedFiles(new Set());
@@ -585,15 +636,15 @@ export default function Sidebar({
       setRenamingPath(null);
       return;
     }
-    // Windows paths from the file listing end in `\name` even when the vault path uses `/`: split on either.
-    const cut = Math.max(renamingPath.lastIndexOf("/"), renamingPath.lastIndexOf("\\"));
-    const dir = renamingPath.substring(0, cut);
-    const oldName = renamingPath.substring(cut + 1);
+    const dir = parentFolderOf(renamingPath);
+    const oldName = fileNameOf(renamingPath);
     const ext = oldName.match(/\.(md|markdown)$/i)?.[0] || "";
     const newFileName = renameValue.trim() + ext;
-    const newPath = `${dir}${renamingPath[cut] ?? "/"}${newFileName}`;
-    if (newPath !== renamingPath) {
-      const success = await window.electronAPI.rename(renamingPath, newPath);
+    const newPath = childPath(dir, newFileName);
+    if (newFileName !== oldName) {
+      const success = renamePath
+        ? await renamePath(renamingPath, newPath)
+        : await window.electronAPI.rename(renamingPath, newPath);
       if (success) {
         onFileRename(renamingPath, newPath);
         if (fileOrder[dir]) {
@@ -604,13 +655,41 @@ export default function Sidebar({
       }
     }
     setRenamingPath(null);
-  }, [renamingPath, renameValue, onFileRename, refreshEntries, fileOrder, onFileOrderChange]);
+  }, [renamingPath, renameValue, onFileRename, refreshEntries, fileOrder, onFileOrderChange, renamePath]);
 
   const cancelRename = useCallback(() => { setRenamingPath(null); }, []);
 
   const handleDelete = useCallback(async (entry: FileEntry) => {
     if (!window.electronAPI) return;
-    if (!entry.isDirectory && onTrashFile) {
+    // The system's trash takes folders too; the app's own trash holds files only.
+    const system = deletedFiles === "system" && !!onTrashFile;
+    const toTrash = !!onTrashFile && (system || !entry.isDirectory);
+    const confirmed = await confirmDialog(system
+      ? {
+          title: `Move "${entry.name}" to the system trash?`,
+          message: entry.isDirectory
+            ? "The folder and everything in it go to your system's trash. You can put them back from there."
+            : "You can put it back from your system's trash.",
+          confirmLabel: "Move to Trash",
+          danger: true,
+        }
+      : toTrash
+      ? {
+          title: `Move "${entry.name}" to Trash?`,
+          message: "You can restore it from the Trash for 30 days.",
+          confirmLabel: "Move to Trash",
+          danger: true,
+        }
+      : {
+          title: `Delete "${entry.name}"?`,
+          message: entry.isDirectory
+            ? "This folder and everything inside it will be permanently deleted. This can't be undone."
+            : "This file will be permanently deleted. This can't be undone.",
+          confirmLabel: "Delete",
+          danger: true,
+        });
+    if (!confirmed) return;
+    if (toTrash && onTrashFile) {
       onTrashFile(entry.path);
       await refreshEntries();
       setRefreshKey((k) => k + 1);
@@ -620,10 +699,28 @@ export default function Sidebar({
       ? await window.electronAPI.deleteDir(entry.path)
       : await window.electronAPI.deleteFile(entry.path);
     if (success) { onFileDelete(entry.path); await refreshEntries(); setRefreshKey((k) => k + 1); }
-  }, [onFileDelete, refreshEntries, onTrashFile]);
+  }, [onFileDelete, refreshEntries, onTrashFile, deletedFiles]);
 
   const handleDeleteSelected = useCallback(async () => {
     if (!window.electronAPI || selectedFiles.size === 0) return;
+    const count = selectedFiles.size;
+    const confirmed = await confirmDialog(onTrashFile
+      ? {
+          title: deletedFiles === "system" ? `Move ${count} files to the system trash?` : `Move ${count} files to Trash?`,
+          message:
+            deletedFiles === "system"
+              ? "You can put them back from your system's trash."
+              : "You can restore them from the Trash for 30 days.",
+          confirmLabel: "Move to Trash",
+          danger: true,
+        }
+      : {
+          title: `Delete ${count} files?`,
+          message: "These files will be permanently deleted. This can't be undone.",
+          confirmLabel: "Delete",
+          danger: true,
+        });
+    if (!confirmed) return;
     for (const path of selectedFiles) {
       if (onTrashFile) {
         onTrashFile(path);
@@ -635,7 +732,7 @@ export default function Sidebar({
     setSelectedFiles(new Set());
     await refreshEntries();
     setRefreshKey((k) => k + 1);
-  }, [selectedFiles, onTrashFile, onFileDelete, refreshEntries]);
+  }, [selectedFiles, onTrashFile, onFileDelete, refreshEntries, deletedFiles]);
 
   const handleNewFileIn = useCallback(async (dirPath: string) => {
     if (!window.electronAPI) return;
@@ -645,7 +742,7 @@ export default function Sidebar({
     const existing = await window.electronAPI.readDir(dirPath);
     const existingNames = existing.map((e) => e.name);
     while (existingNames.includes(name)) { counter++; name = `${base} ${counter}.md`; }
-    const filePath = `${dirPath}/${name}`;
+    const filePath = childPath(dirPath, name);
     await window.electronAPI.createFile(filePath);
     if (vault && dirPath !== vault.path && !expandedFolders.includes(dirPath)) {
       onExpandedFoldersChange([...expandedFolders, dirPath]);
@@ -664,7 +761,7 @@ export default function Sidebar({
     const existing = await window.electronAPI.readDir(dirPath);
     const existingNames = existing.map((e) => e.name);
     while (existingNames.includes(name)) { counter++; name = `${base} ${counter}`; }
-    const folderPath = `${dirPath}/${name}`;
+    const folderPath = childPath(dirPath, name);
     await window.electronAPI.createDir(folderPath);
     if (vault && dirPath !== vault.path && !expandedFolders.includes(dirPath)) {
       onExpandedFoldersChange([...expandedFolders, dirPath]);
@@ -720,6 +817,19 @@ export default function Sidebar({
         });
       }
     }
+    if (!isVaultRoot && !hasMultiSelect && onToggleBookmark) {
+      items.push({
+        label: entry.isDirectory ? "Bookmark Folder" : "Bookmark",
+        onClick: () => onToggleBookmark(entry.path, entry.isDirectory),
+      });
+    }
+    if (!entry.isDirectory && /\.(md|markdown)$/i.test(entry.name) && onAnalyzeNote) {
+      items.push({ label: "", separator: true, onClick: () => {} });
+      items.push({
+        label: "Analyze for Knowledge Base",
+        onClick: () => onAnalyzeNote(entry.path),
+      });
+    }
     items.push({ label: "", separator: true, onClick: () => {} });
     items.push({
       label: entry.isDirectory ? t("desktop.files.openFolderLocation") : t("desktop.files.openFileLocation"),
@@ -730,11 +840,11 @@ export default function Sidebar({
       onClick: () => navigator.clipboard.writeText(entry.path),
     });
     return items;
-  }, [contextMenu, vault, handleNewFileIn, handleNewFolderIn, startRename, handleDelete, selectedFiles, handleMergeNotes, handleDeleteSelected]);
+  }, [contextMenu, vault, handleNewFileIn, handleNewFolderIn, startRename, handleDelete, selectedFiles, handleMergeNotes, handleDeleteSelected, onAnalyzeNote]);
 
   if (collapsed) return null;
 
-  const sorted = sortEntries(entries, vault ? fileOrder[vault.path] : undefined);
+  const sorted = sortEntries(entries, vault ? fileOrder[vault.path] : undefined, fileSort);
 
   const handleResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -760,6 +870,7 @@ export default function Sidebar({
   };
 
   return (
+    <FileSortContext.Provider value={fileSort}>
     <div
       className="sidebar-root"
       style={{ width, minWidth: width }}
@@ -775,6 +886,26 @@ export default function Sidebar({
                   <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
                 </svg>
               </button>
+              {onFileSortChange && (
+                <button
+                  onClick={() => setShowSortMenu((v) => !v)}
+                  className="sidebar-btn"
+                  title="Change sort order"
+                  aria-haspopup="menu"
+                  aria-expanded={showSortMenu}
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <path d="M3 4h10M3 8h7M3 12h4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                  </svg>
+                </button>
+              )}
+              {expandedFolders.length > 0 && (
+                <button onClick={() => onExpandedFoldersChange([])} className="sidebar-btn" title="Collapse all folders">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <path d="M4 6l4-3 4 3M4 10l4 3 4-3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              )}
               <button onClick={onCollapse} className="sidebar-btn" title={t("desktop.files.closeSidebar")}>
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                   <path d="M10.5 3.5L6 8l4.5 4.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -782,6 +913,25 @@ export default function Sidebar({
               </button>
             </div>
           </div>
+
+          {showSortMenu && onFileSortChange && (
+            <div className="sidebar-sort-menu" role="menu">
+              {FILE_SORTS.map((option) => (
+                <button
+                  key={option.value}
+                  role="menuitemradio"
+                  aria-checked={fileSort === option.value}
+                  className={`sidebar-sort-item${fileSort === option.value ? " sidebar-sort-item-on" : ""}`}
+                  onClick={() => {
+                    onFileSortChange(option.value);
+                    setShowSortMenu(false);
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* File tree */}
           <div
@@ -866,5 +1016,6 @@ export default function Sidebar({
         }}
       />
     </div>
+    </FileSortContext.Provider>
   );
 }

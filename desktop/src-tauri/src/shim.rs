@@ -46,6 +46,10 @@ pub const SHIM_JS: &str = r#"
       windowMinimize: function () { return invoke("window_minimize"); },
       windowMaximize: function () { return invoke("window_maximize"); },
       windowClose: function () { return invoke("window_close"); },
+      openPopout: function (path) { return invoke("window_open_popout", { path: path }); },
+      // ---- requests from a command line, a second launch or a noteriv:// link
+      takeAppRequests: function () { return invoke("app_take_requests"); },
+      onAppRequest: function (cb) { return on("app:request", cb); },
       windowIsMaximized: function () { return invoke("window_is_maximized"); },
       windowSetTitle: function (title) { return invoke("window_set_title", { title: title }); },
       getPlatform: function () { return invoke("window_platform"); },
@@ -63,16 +67,23 @@ pub const SHIM_JS: &str = r#"
 
       // ---- file system
       readFile: function (filePath) { return invoke("fs_read_file", { filePath: filePath }); },
+      readTextFile: function (filePath) { return invoke("fs_read_text_file", { filePath: filePath }); },
       readBinaryFile: function (filePath) { return invoke("fs_read_binary_file", { filePath: filePath }); },
       writeFile: function (filePath, content) { return invoke("fs_write_file", { args: { filePath: filePath, content: content } }); },
+      writeFileGuarded: function (filePath, content, baseHash) { return invoke("fs_write_file_guarded", { args: { filePath: filePath, content: content, baseHash: baseHash } }); },
       readDir: function (dirPath) { return invoke("fs_read_dir", { dirPath: dirPath }); },
       createFile: function (filePath) { return invoke("fs_create_file", { filePath: filePath }); },
       deleteFile: function (filePath) { return invoke("fs_delete_file", { filePath: filePath }); },
       deleteDir: function (dirPath) { return invoke("fs_delete_dir", { dirPath: dirPath }); },
+      renameUpdatingLinks: function (vaultPath, oldPath, newPath, open) {
+        return invoke("fs_rename_update_links", { args: { vaultPath: vaultPath, oldPath: oldPath, newPath: newPath, open: open || [] } });
+      },
       rename: function (oldPath, newPath) { return invoke("fs_rename", { args: { oldPath: oldPath, newPath: newPath } }); },
       createDir: function (dirPath) { return invoke("fs_create_dir", { dirPath: dirPath }); },
       copyFile: function (src, dest) { return invoke("fs_copy_file", { args: { src: src, dest: dest } }); },
       writeBinaryFile: function (filePath, b64) { return invoke("fs_write_binary_file", { args: { filePath: filePath, base64: b64 } }); },
+      applyKnowledgeChange: function (change) { return invoke("fs_apply_knowledge_change", { args: change }); },
+      listKnowledgeFiles: function (dirPath) { return invoke("fs_list_knowledge_files", { dir: dirPath }); },
 
       // ---- vault
       getConfig: function () { return invoke("vault_get_config"); },
@@ -121,10 +132,39 @@ pub const SHIM_JS: &str = r#"
       // ---- vault watcher
       onVaultChanged: function (cb) { return on("vault:changed", cb); },
 
+      // ---- what is on the clipboard, for a paste that reached the page
+      // empty (WebKitGTK 2.50). Answered only right after the paste keys were
+      // pressed in this window, once: see src/clipboard.rs.
+      takeClipboardPaste: function () { return invoke("clipboard_take_paste"); },
+
+      // ---- files dragged onto this window from outside the app
+      // On Linux and macOS the app takes these drops itself, so the page
+      // gets no "drop" event for them. `x` and `y` are as the platform
+      // gives them: see `dropPoint` in src/lib/image-insert.ts. On Windows
+      // nothing is reported here: the page gets the "drop" event itself
+      // (src/lib/outside-drops.ts).
+      onFileDrag: function (cb) {
+        var unlisten = null;
+        var stopped = false;
+        try {
+          var webview = T.webview && T.webview.getCurrentWebview && T.webview.getCurrentWebview();
+          if (!webview || !webview.onDragDropEvent) return function () {};
+          webview.onDragDropEvent(function (e) {
+            var p = (e && e.payload) || {};
+            var at = p.position || {};
+            try { cb({ type: p.type, paths: p.paths || [], x: at.x || 0, y: at.y || 0 }); } catch (err) { /* swallow */ }
+          }).then(function (un) { if (stopped) { un(); } else { unlisten = un; } });
+        } catch (err) { /* swallow */ }
+        return function () { stopped = true; try { unlisten && unlisten(); } catch (e) {} };
+      },
+
       // ---- clipper
       clipperGetPort: function () { return invoke("clipper_get_port"); },
       clipperSetEnabled: function (enabled) { return invoke("clipper_set_enabled", { enabled: enabled }); },
       onClipperClipped: function (cb) { return on("clipper:clipped", cb); },
+
+      // ---- web reader
+      webFetchPage: function (url) { return invoke("web_fetch_page", { url: url }); },
 
       // ---- updater
       updaterCheck: function () { return invoke("updater_check"); },
@@ -142,13 +182,21 @@ pub const SHIM_JS: &str = r#"
       syncProviderSync: function (vaultPath, providerType, config) {
         return invoke("sync_run", { args: { vaultPath: vaultPath, providerType: providerType, config: config } });
       },
-      syncProviderTest: function (providerType, config) {
-        return invoke("sync_test", { args: { providerType: providerType, config: config } });
+      syncProviderTest: function (providerType, config, vaultPath) {
+        return invoke("sync_test", { args: { providerType: providerType, config: config, vaultPath: vaultPath || null } });
       },
 
       // ---- search/listing
       searchInFiles: function (dir, query) { return invoke("fs_search_in_files", { args: { dir: dir, query: query } }); },
       listAllFiles: function (dir) { return invoke("fs_list_all_files", { dir: dir }); },
+      vaultIndex: function (dir) { return invoke("fs_vault_index", { dir: dir }); },
+      listVaultFiles: function (dir) { return invoke("fs_list_vault_files", { dir: dir }); },
+      trashSystem: function (path) { return invoke("fs_trash_system", { path: path }); },
+      importNotes: function (args) { return invoke("fs_import_notes", { args: args }); },
+      searchVault: function (dir, query, options) {
+        var o = options || {};
+        return invoke("fs_search_vault", { args: { dir: dir, query: query, caseSensitive: !!o.caseSensitive, sort: o.sort || "nameAsc", exclude: o.exclude || [] } });
+      },
       getFileStats: function (dir) { return invoke("fs_get_file_stats", { dir: dir }); },
 
       // ---- menu events

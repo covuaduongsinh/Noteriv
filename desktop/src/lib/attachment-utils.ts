@@ -7,6 +7,12 @@ import { t } from "@noteriv/ui/i18n";
  * `attachments/` folder.
  */
 
+import { attachmentFolderName } from "./vault-prefs";
+import { embedsInPlace } from "./embed-utils";
+import { bytesToBase64 } from "./image-insert";
+import type { LinkIndex } from "./link-resolve";
+import { vaultRelative, writeLink } from "./vault-links";
+
 export interface Attachment {
   name: string;
   path: string;
@@ -37,7 +43,7 @@ export function isImageFile(filename: string): boolean {
  * Returns the absolute path to the attachments directory for a vault.
  */
 export function getAttachmentsDir(vaultPath: string): string {
-  return `${vaultPath}/attachments`;
+  return `${vaultPath}/${attachmentFolderName()}`;
 }
 
 /**
@@ -126,12 +132,11 @@ export async function deleteAttachment(filePath: string): Promise<boolean> {
 }
 
 /**
- * Copy a dropped/selected file into the attachments directory.
+ * Copy a dropped file into the attachments directory. Returns the relative
+ * markdown path.
  *
- * Since we are in a renderer context with contextIsolation, we cannot use
- * Node's fs directly. For drag-and-drop files we receive a browser File
- * object, which we read as a data-URL and write via IPC (same base64
- * approach as audio). Returns the relative markdown path.
+ * The page is handed what is in a dropped file and not where it is on the
+ * disk, so the bytes are read here and written through the app.
  */
 export async function importAttachment(
   file: File,
@@ -143,43 +148,27 @@ export async function importAttachment(
   const safeName = generateAttachmentName(file.name);
   const destPath = `${attachDir}/${safeName}`;
 
-  // Read file content as data-URL (base64)
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === "string") resolve(reader.result);
-      else reject(new Error(t("desktop.attachments.readFailed")));
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-
-  const success = await window.electronAPI.writeFile(destPath, dataUrl);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const success = await window.electronAPI.writeBinaryFile(destPath, bytesToBase64(bytes));
   if (!success) {
     throw new Error(t("desktop.attachments.importFailed", { name: safeName }));
   }
 
-  return `attachments/${safeName}`;
+  return `${attachmentFolderName()}/${safeName}`;
 }
 
 /**
- * Build a markdown link for an attachment based on its type.
+ * A link to an attachment for the note at `notePath`, written in the link
+ * format chosen in Settings. A picture, a recording or a video is embedded,
+ * so that it shows in the note; a PDF or any other file is a plain link.
  */
-export function markdownLinkForAttachment(
-  name: string,
-  type: Attachment["type"],
+export function linkForAttachment(
+  files: LinkIndex,
+  vaultPath: string,
+  notePath: string | null | undefined,
+  attachment: Pick<Attachment, "name" | "path">,
 ): string {
-  const relativePath = `attachments/${name}`;
-  switch (type) {
-    case "image":
-      return `![${name}](${relativePath})`;
-    case "audio":
-      return `![Audio](${relativePath})`;
-    case "video":
-      return `![Video](${relativePath})`;
-    case "pdf":
-      return `[${name}](${relativePath})`;
-    default:
-      return `[${name}](${relativePath})`;
-  }
+  const target =
+    vaultRelative(vaultPath, attachment.path) ?? `${attachmentFolderName()}/${attachment.name}`;
+  return writeLink(files, vaultPath, notePath, target, { embed: embedsInPlace(attachment.name) });
 }

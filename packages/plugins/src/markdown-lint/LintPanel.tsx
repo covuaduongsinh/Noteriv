@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { PluginApi } from "@noteriv/plugin-api";
 import { lintMarkdown, type LintWarning } from "@noteriv/core/markdown-lint";
+import { readProperties } from "@noteriv/core/properties";
 import { listMarkdown, noteTitle } from "../shared/vault";
 
 export interface LintLabels {
@@ -33,13 +34,31 @@ const ICON: Record<LintWarning["type"], string> = { error: "❌", warning: "⚠�
 export function LintPanel({ api, labels }: { api: PluginApi; labels: LintLabels }) {
   const [content, setContent] = useState<string | null>(() => api.editor.getContent());
   const [names, setNames] = useState<string[]>([]);
+  // A link to a note's alias opens that note, so it is not a broken link.
+  const [aliases, setAliases] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<LintWarning[]>([]);
 
   useEffect(() => {
-    const loadNames = () =>
+    const loadNames = () => {
       void listMarkdown(api.vault)
         .then((paths) => setNames(paths.map(noteTitle)))
         .catch(() => undefined);
+      // `frontmatter` is core tier only: without it, no aliases (and no failure).
+      void Promise.resolve()
+        .then(() => api.vault.frontmatter())
+        .then((blocks) =>
+          setAliases(
+            blocks.flatMap(({ block }) =>
+              readProperties(block).properties.flatMap((p) => {
+                if (p.complex || (p.key !== "aliases" && p.key !== "alias")) return [];
+                if (Array.isArray(p.value)) return p.value;
+                return typeof p.value === "string" && p.value ? [p.value] : [];
+              })
+            )
+          )
+        )
+        .catch(() => undefined);
+    };
     const onChange = (text?: unknown) => setContent(typeof text === "string" ? text : api.editor.getContent());
     const onOpen = () => setContent(api.editor.getContent());
     loadNames();
@@ -55,9 +74,9 @@ export function LintPanel({ api, labels }: { api: PluginApi; labels: LintLabels 
 
   useEffect(() => {
     if (content === null) return setWarnings([]);
-    const t = setTimeout(() => setWarnings(lintMarkdown(content, "", names)), 600);
+    const t = setTimeout(() => setWarnings(lintMarkdown(content, "", names, aliases)), 600);
     return () => clearTimeout(t);
-  }, [content, names]);
+  }, [content, names, aliases]);
 
   const grouped = useMemo(() => groupWarnings(warnings), [warnings]);
 
