@@ -5,10 +5,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { conflictCopyPath, parseConflictCopy } from '@noteriv/core/conflict-copy';
+
 import {
   allows,
-  conflictRel,
-  conflictStamp,
   DEFAULT_FILTER,
   enters,
   KEY_FILE,
@@ -154,15 +154,21 @@ test('a file gone from both sides is forgotten', () => {
 
 // ── Conflict copies ──
 
-test('conflict copies get a name next to the note', () => {
+test('conflict copies get the name every app shares, next to the note, and are synced', () => {
+  // WebDAV sync names its copies with @noteriv/core, as git sync, the web app and the server do.
+  const now = new Date('2026-11-12T14:30:05Z');
   const free = () => false;
-  assert.equal(conflictRel('Note.md', '2026-11-12 14-30-05', free), 'Note (conflict 2026-11-12 14-30-05).md');
-  assert.equal(conflictRel('Daily Notes/v1.2 plan.md', 'S', free), 'Daily Notes/v1.2 plan (conflict S).md');
-  assert.equal(conflictRel('noext', 'S', free), 'noext (conflict S)');
-  assert.equal(conflictRel('Note.md', 'S', (name) => name === 'Note (conflict S).md'), 'Note (conflict S 2).md');
-  assert.ok(allows(DEFAULT_FILTER, conflictRel('Note.md', 'S', free)));
+  assert.equal(conflictCopyPath('Note.md', free, now), 'Note (conflict 2026-11-12 1430).md');
+  assert.equal(conflictCopyPath('Daily Notes/v1.2 plan.md', free, now), 'Daily Notes/v1.2 plan (conflict 2026-11-12 1430).md');
+  assert.equal(conflictCopyPath('noext', free, now), 'noext (conflict 2026-11-12 1430)');
+  assert.equal(
+    conflictCopyPath('Note.md', (name) => name === 'Note (conflict 2026-11-12 1430).md', now),
+    'Note (conflict 2026-11-12 1430 2).md',
+  );
+  assert.ok(allows(DEFAULT_FILTER, conflictCopyPath('Note.md', free, now)));
+  assert.equal(parseConflictCopy(conflictCopyPath('Daily Notes/Note.md', free, now))?.originalPath, 'Daily Notes/Note.md');
 });
 
-test('a conflict copy is named after the phone\'s own time, as the desktop names its copies', () => {
-  assert.equal(conflictStamp(new Date(2026, 10, 2, 4, 5, 6)), '2026-11-02 04-05-06');
+test('a conflict copy written under the older WebDAV name is still recognised', () => {
+  assert.equal(parseConflictCopy('Daily Notes/Note (conflict 2026-11-12 14-30-05).md')?.originalPath, 'Daily Notes/Note.md');
 });

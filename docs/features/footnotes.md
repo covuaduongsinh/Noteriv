@@ -29,19 +29,19 @@ The meeting moved to Friday.^[Sam asked for the extra day.]
 
 In live mode and view mode the text is shown where it is written, small and raised, in square brackets. A published page and a PDF also show it raised, in square brackets.
 
-An inline footnote has to start and end on one line, and its text cannot contain `]`. Inline footnotes are read by the desktop app. Versions up to 2.4.13 show `^[...]` as ordinary text.
+An inline footnote has to start and end on one line, and its text cannot contain `]`. Footnotes and inline footnotes are shown in the web app and the desktop app.
 
 ## Footnotes Panel
 
-The footnotes panel lists every footnote in the open note. Open the command palette (`Ctrl+Shift+P`) and run **Toggle Footnotes**. Run it again, or click the X in the panel's header, to close it. The command has no default shortcut; you can give it one in Settings > Shortcuts. The panel is in the desktop app, and was added after 2.4.13.
+The footnotes panel lists every footnote in the open note. It comes from the **Footnotes** [core plugin](./core-plugins.md), in both apps, which is off by default: turn it on in Settings → Core plugins. Then open the command palette (`Ctrl+Shift+P`) and run **Toggle Footnotes panel**. Run it again to close the panel. The command has no default shortcut; you can give it one in Settings > Shortcuts.
 
-The header shows how many footnotes the note has. Below it, the footnotes are listed in the order of the lines they are on:
+The panel shows how many footnotes the note has. Below that, the footnotes are listed in reading order: by the first place each is referred to, then the definitions nothing refers to.
 
 | Footnote | What its row shows |
 |---|---|
-| Numbered, with text | The label, the text, and how often it is referred to, such as `×2`. A footnote nothing refers to is marked `unused` |
-| Inline | `in place` and the text |
-| A reference with no definition | The label and a message that no line defines this footnote |
+| Numbered, with text | The label and the text, then one `↑` button for each place the note refers to it (`↑1`, `↑2`… when there are several). A footnote nothing refers to is marked **Not referred to** |
+| Inline | **inline** and the text |
+| A reference with no definition | The label and **No definition** |
 
 Click a row to jump to the footnote in the note:
 
@@ -49,10 +49,12 @@ Click a row to jump to the footnote in the note:
 - An inline footnote takes you to where it is written.
 - A reference with no definition takes you to the first place the label is used.
 
+The `↑` buttons take you to each place the note refers to the footnote.
+
 The panel follows the editor, so it updates as you type. It is there for notes only: it does not show for a PDF, a canvas or a drawing.
 
 A few details:
 
 - Footnotes inside fenced code blocks and inline code are not listed.
 - If two lines define the same label, the first one is used.
-- A definition with nothing after the colon is listed as `(empty)`.
+- A definition with nothing after the colon is listed with an empty text.

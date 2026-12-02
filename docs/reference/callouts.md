@@ -183,9 +183,7 @@ Icon: Flame. Color: Mauve.
 
 ## Collapsible Callouts
 
-You can make a callout collapsible by adding `-` or `+` straight after the type, with no space before it (after 3.0.0). The mark is not shown. A collapsible callout has an arrow at the right end of its header.
-
-In 3.0.0 and earlier the callout was drawn but did not fold, and the `-` or `+` was shown as part of the title.
+You can make a callout collapsible by adding `-` or `+` straight after the type, with no space before it. The mark is not shown. A collapsible callout has an arrow at the right end of its header.
 
 ### Initially Collapsed
 

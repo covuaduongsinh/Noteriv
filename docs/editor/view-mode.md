@@ -78,10 +78,6 @@ Sound and video files embedded with `![[file.mp3]]` or `![[clip.mp4]]` get a pla
 
 Comments, written as `%%text%%` or as a block between two `%%` lines, are hidden in view mode. See [Comments](./comments.md).
 
-### Search Results
-
-A fenced code block with the language `query` shows the results of that search. See [Search Results in a Note](../features/search.md#search-results-in-a-note).
-
 ### Folding
 
 A heading or a list item with something under it shows an arrow to its left while the pointer is on the line. Click the arrow to fold or unfold it. See [Folding](./folding.md).

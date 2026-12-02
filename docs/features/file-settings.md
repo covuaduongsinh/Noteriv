@@ -5,7 +5,9 @@ order: 19
 
 # File Settings
 
-These settings decide where new notes go, where attachments are saved, which files are left out of search and suggestions, and what happens to a file you delete. They are all in Settings > General (`Ctrl+,`) in the desktop app. They were added after 2.4.13.
+These settings decide where new notes go, where attachments are saved, which files are left out of search and suggestions, and what happens to a file you delete. They are all in Settings > General (`Ctrl+,`) in the desktop app.
+
+> **Desktop app only.** The web app has none of these settings: a new note goes to the top of the vault (or into the folder you right-clicked), attachments are stored with the vault on the server, nothing can be excluded, and a deleted note or folder goes to the vault's [trash](./attachments-and-trash.md). [Unique notes](#unique-notes) work in both apps.
 
 | Setting | Choices | Default |
 |---|---|---|
@@ -15,7 +17,7 @@ These settings decide where new notes go, where attachments are saved, which fil
 | Deleted files | Move to Noteriv's trash, Move to the system trash | Move to Noteriv's trash |
 | Excluded files | One pattern per line | Empty |
 
-The same section has **Reveal the open note**, described in [File List](./file-list.md#reveal-the-open-note), **New link format** and **Use \[\[Wikilinks\]\]**, described under [Link Format](./wiki-links.md#link-format), and **Open web links in the reader**, described in [Web Page Reader](./web-reader.md).
+The same section has **Reveal the open note**, described in [File List](./file-list.md#reveal-the-open-note), **New link format** and **Use \[\[Wikilinks\]\]**, which set how the links Noteriv adds are written (see [Wiki-Links](./wiki-links.md)), and **Open web links in the reader**, described in [Web Page Reader](./web-reader.md).
 
 ## Where New Notes Go
 
@@ -32,7 +34,6 @@ The same section has **Reveal the open note**, described in [File List](./file-l
 The setting is used by:
 
 - **New File** (`Ctrl+N`), the new-file button in the sidebar header and the new-note button in the ribbon. The note is called `Untitled`, or `Untitled 2`, `Untitled 3` and so on if that name is taken.
-- **Create New Unique Note**, described below.
 - **Create New Base**, which makes a `.base` file. See [Bases](../views/bases.md).
 - On the [command line](../reference/command-line.md), `noteriv unique`, and `noteriv new` with no name or with a name that has no folder in it. The `noteriv://` links that do the same follow it too.
 - **Save to vault** in the [web page reader](./web-reader.md). There, **Beside the open note** counts as the top of the vault.
@@ -41,21 +42,23 @@ It is not used when you right-click a folder in the file list and choose **New F
 
 ## Unique Notes
 
-The command **Create New Unique Note** makes an empty note named after the current date and time, to the minute, and opens it. The name has the form `YYYYMMDDHHmm`:
+Unique notes come from the **Unique note creator** [core plugin](./core-plugins.md), in the web app and the desktop app. It is off by default: turn it on in Settings → Core plugins. Its command, **Create unique note**, makes an empty note named after the current date and time, to the minute, and opens it. By default the name has the form `YYYYMMDDHHmm`:
 
 ```text
 202611131045.md
 ```
 
-That is 13 November 2026 at 10:45, in your computer's local time. If a note with that name already exists in the folder, the next free minute is used: `202611131046`, and so on.
+That is 13 November 2026 at 10:45, in your local time. If a note with that name already exists in the folder, ` 2`, ` 3` and so on is added: `202611131045 2.md`.
 
-The note is created where **New notes go** says. The command has no default shortcut. Run it from the command palette (`Ctrl+Shift+P`), or give it a shortcut in Settings > Shortcuts.
+The plugin has its own settings, under **Unique notes**: the folder the notes go in (empty means the top of the vault; **New notes go** is not used) and the name format (`YYYY`, `MM`, `DD`, `HH`, `mm` and `ss` are replaced by the time, text in `[brackets]` is kept as written). The command has no default shortcut. Run it from the command palette (`Ctrl+Shift+P`), or give it a shortcut in Settings > Shortcuts.
+
+Desktop app: `noteriv unique` on the [command line](../reference/command-line.md), and the `noteriv://` link that does the same, also make a note named `YYYYMMDDHHmm`. They put it where **New notes go** says, and if the name is taken they use the next free minute.
 
 ## Attachment Folder
 
 **Attachment folder** is the folder inside the vault that new attachments are saved to. It is used for:
 
-- Images you [paste or drop](../editor/live-mode.md#pasting-and-dropping-images) into the editor.
+- Images you [paste or drop](../editor/live-mode.md#images) into the editor.
 - Recordings made with the Audio Recorder.
 - Files you add in the Attachment Manager. The manager also lists what is in this folder, and the links it inserts point to it.
 - An image you add to a [canvas](../views/canvas.md) from outside the vault. It is copied into this folder.
@@ -66,14 +69,13 @@ How the link to an attachment is written depends on where it comes from:
 
 | Added by | What is put in the note |
 |---|---|
-| The Attachment Manager, the Audio Recorder | A link in the format chosen under [Link Format](./wiki-links.md#link-format). With the default settings a picture, a sound file or a video is embedded as `![[photo.png]]`, and a PDF or any other file is linked as `[[paper.pdf]]`. Versions up to 2.4.13 write `![photo.png](attachments/photo.png)` |
+| The Attachment Manager, the Audio Recorder | A link in the format chosen with **New link format** and **Use \[\[Wikilinks\]\]**. With the default settings a picture, a sound file or a video is embedded as `![[photo.png]]`, and a PDF or any other file is linked as `[[paper.pdf]]` |
 | Pasting or dropping an image into the editor | `![](attachments/photo.png)`, with the attachment folder at the start of the path |
 
 Things to know:
 
 - Changing the setting does not move files that are already in the old folder. Links to them keep working.
-- Versions up to 2.4.13 save dropped images to a hidden `.imgs` folder. Images already there still show.
-- [Importing notes](../getting-started/importing.md) does not use this setting. An import puts its attachments in an `attachments` folder inside the folder the notes are imported into.
+- [Importing notes](../getting-started/importing.md) from another app does not use this setting. An import puts its attachments in a `_resources` folder inside the folder the notes are imported into.
 
 ## Excluded Files
 
@@ -101,11 +103,11 @@ How patterns are read:
 
 Excluded files are left out of:
 
-- [Vault Search](./search.md#vault-search), and the results of a [`query` block](./search.md#search-results-in-a-note)
+- [Vault Search](./search.md#vault-search)
 - [Quick Open](./search.md#quick-open)
 - The suggestions shown after typing `[[`
 - The [graph view](../views/graph-view.md)
-- Unlinked mentions in the [links panel](./wiki-links.md#links-panel)
+- Unlinked mentions in the [backlinks panel](./wiki-links.md#backlinks-panel)
 
 They are still shown in the file list, and you can open them and link to them as usual. The setting is not applied to the rows of a [base](../views/bases.md), or to `noteriv search` on the [command line](../reference/command-line.md).
 

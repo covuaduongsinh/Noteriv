@@ -7,7 +7,7 @@ order: 3
 
 Frontmatter is a block of YAML metadata at the very top of a markdown note, delimited by triple dashes (`---`). Noteriv reads frontmatter to enable features like board view, tag filtering, dataview queries, and more.
 
-The values in the block are the note's properties. In the desktop app they are shown above the note in an editor, each with a type (after 2.4.13). See [Properties](../features/properties.md).
+The values in the block are the note's properties. They are shown above the note in an editor, each with a type. See [Properties](../features/properties.md).
 
 ## Syntax
 
@@ -79,7 +79,7 @@ aliases:
   - Machine Intelligence
 ```
 
-Gives the note other names. A link written with an alias, such as `[[AI]]`, opens the note, and link suggestions and Quick Open find the note by its aliases. A single name, or several names separated by commas, also works, and `alias` is read the same way. Aliases are compared without regard to case. The field is read by the desktop app; versions up to 2.4.13 do not read it. See [Note Aliases](../features/wiki-links.md#note-aliases).
+Gives the note other names. Link suggestions after `[[` offer the note's aliases (picking one writes `[[Note|alias]]`), and the backlinks panel finds unlinked mentions of them. In the desktop app, Quick Open also finds the note by its aliases. A link must still name the note itself (`[[Artificial Intelligence|AI]]`): a link to an alias alone, such as `[[AI]]`, does not open the note yet. A list, a single name, or several names separated by commas all work, and `alias` is read the same way.
 
 ### due
 
@@ -163,7 +163,7 @@ TABLE attendees, project FROM #meeting WHERE priority = "high" SORT BY file.name
 
 ## Property Types
 
-In the desktop app, each property has a type (after 2.4.13). The type decides how the value is shown and edited in the properties editor.
+Each property has a type. The type decides how the value is shown and edited in the properties editor.
 
 | Type | Example |
 |---|---|
@@ -173,6 +173,7 @@ In the desktop app, each property has a type (after 2.4.13). The type decides ho
 | Checkbox | `board: true` |
 | Date | `due: 2026-04-15` |
 | Date and time | `start: 2026-04-15T09:30` |
+| Tags | `tags: [a, b, c]` |
 
 A list can be written on one line, as above, or one item to a line:
 
@@ -185,26 +186,26 @@ tags:
 
 How the type is decided:
 
-- `tags`, `aliases` and `cssclasses` are always lists.
-- For any other name you can choose a type. The choice is kept for the whole vault, in `.noteriv/types.json`.
+- `tags` is always of type Tags.
+- For any other name you can choose a type. The choice is kept for the whole vault (web app: with the vault's settings on the server; desktop app: in `.noteriv/property-types.json`).
 - With no chosen type, the type follows the value: a YAML list is a list, a number is a number, `true` and `false` are a checkbox, text of the form `2026-04-15` is a date, text that starts with a date and a time is a date and time, and everything else is text.
 
-A value that does not fit its type is kept as it is and marked in the editor. See [Property Types](../features/properties.md#property-types).
+A value that does not fit its type is kept as it is and edited as text. See [Property Types](../features/properties.md#property-types).
 
 Types belong to the properties editor. Dataview does not use them. See [Frontmatter and Dataview](#frontmatter-and-dataview).
 
 ## Properties Editor
 
-The desktop app shows the frontmatter of a note above its text as a list of properties, in live mode and view mode (after 2.4.13). Each property is edited as the kind of value it is: a text box, a number box, a checkbox, a date picker or a list of items. In the editor you can:
+Noteriv shows the frontmatter of a note above its text as a list of properties, in live mode and view mode. Each property is edited as the kind of value it is: a text box, a number box, a checkbox, a date picker or a list of items. In the editor you can:
 
 - Add a property, with suggestions for names the vault already uses
 - Edit a value
-- Rename or remove a property
+- Remove a property (rename one in every note from the All properties panel)
 - Change the type of a property
 
-To add the first property to a note, run **Add Property to the Open Note** from the command palette (`Ctrl+Shift+P`).
+A note with no properties shows an **Add properties** button above its text.
 
-A change made in the editor is written to the YAML block in the note. Comments in the block, the order of the fields and the way a list is written are kept. A block that is not valid YAML is never rewritten: the editor says so, and you correct the YAML in the note.
+A change made in the editor is written to that property in the YAML block of the note. Comments in the block and the order of the fields are kept.
 
 In live mode the YAML block itself is folded at the top of the note, and view mode hides it. Source mode shows it as text and has no properties editor.
 
@@ -250,7 +251,7 @@ Then the note has the inline tags `active` and `urgent`, and the frontmatter tag
 
 | Feature | Frontmatter tags |
 |---|---|
-| The `tag:` operator in [Vault Search](../features/search.md#search-queries) | Read |
+| The `tag:` operator in [Vault Search](../features/search.md#vault-search) | Read |
 | Graph view (tags shown in the graph, and groups made with `tag:`) | Read |
 | [Bases](../views/bases.md) | Read |
 | Dataview (`FROM #project`) | Read when the tags are written on one line, as `tags: [project]` |

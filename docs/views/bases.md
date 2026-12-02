@@ -7,7 +7,9 @@ order: 9
 
 A base shows the files of your vault as a table, a set of cards or a list. It is a text file ending in `.base` that holds YAML: which files to show, which properties to show for each one, how to sort and group them, and any values to work out with formulas. A base holds no copy of your notes. It reads their [properties](../features/properties.md) from the vault when it is opened.
 
-Bases are in the desktop app only, and are newer than version 2.4.13. The file format is the one Obsidian uses for its bases.
+> **Desktop app only.** The web app does not open `.base` files. In the desktop app a base is shown as a `.base` file in a tab of its own; `base` code blocks and `![[file.base]]` embeds inside a note are not drawn yet (see [Bases Inside a Note](#bases-inside-a-note)).
+
+The file format is the one Obsidian uses for its bases.
 
 There is no visual editor for views, filters or formulas. You change a base by editing its YAML. The base's tab has an **Edit as text** button for this, and the views redraw as you type.
 
@@ -140,6 +142,8 @@ Things to know:
 A base shows values. It does not change them: the checkboxes cannot be clicked, and there is no editing in a cell. To change a value, open the note.
 
 ## Bases Inside a Note
+
+> **Not in this edition yet.** The note editor shared by the web and desktop apps does not draw `base` code blocks or `![[file.base]]` embeds: a block is shown as ordinary code and an embed as a link. Open the `.base` file in a tab instead. This section describes how they work in upstream Noteriv and keeps the format for when they arrive; the `this` value below has no use until then.
 
 A base can be drawn inside a note in two ways: written in the note as a `base` code block, or kept in a `.base` file and embedded. Either way the base appears in a box with the same toolbar as in a tab. The box grows to 420 pixels high and then scrolls.
 

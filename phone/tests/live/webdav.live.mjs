@@ -23,6 +23,7 @@ import { after, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import * as FS from '@/lib/file-system';
+import { applyLanguage } from '@/lib/i18n';
 import { DEFAULT_FILTER } from '@/lib/sync-plan';
 import * as Dav from '@/lib/webdav-client';
 import * as WebDav from '@/lib/webdav-sync';
@@ -32,6 +33,9 @@ const need = (name) => {
   assert.ok(value, `${name} is not set`);
   return value;
 };
+
+// The messages below are checked in English, whatever language the computer running the tests is set to.
+applyLanguage('en');
 
 const SERVER = { url: need('NOTERIV_WEBDAV_URL'), username: need('NOTERIV_WEBDAV_USER'), password: need('NOTERIV_WEBDAV_PASS') };
 const DESKTOP_BIN = process.env.NOTERIV_DESKTOP_TEST_BIN ?? '';
@@ -341,7 +345,7 @@ describe('phones and a real server', () => {
     const outcome = await b.clean('conflict');
     assert.equal(outcome.conflicts, 1);
     const copy = outcome.conflictCopies[0].copy;
-    assert.match(copy, /^Note \(conflict \d{4}-\d\d-\d\d \d\d-\d\d-\d\d\)\.md$/);
+    assert.match(copy, /^Note \(conflict \d{4}-\d\d-\d\d \d{4}\)\.md$/);
     assert.deepEqual([b.text('Note.md'), b.text(copy)].sort(), ['a wrote this', 'b wrote this']);
     assert.deepEqual(counts(await a.clean('conflict')).slice(2), [0, 0]);
     assert.deepEqual([a.text('Note.md'), a.text(copy)].sort(), ['a wrote this', 'b wrote this']);

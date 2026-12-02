@@ -5,7 +5,7 @@ order: 2
 
 # Desktop App
 
-Besides the web app, Noteriv has a desktop app for Windows, macOS and Linux, built with [Tauri](https://tauri.app/). It shares the editor, the panels and the seventeen core plugins with the web app, but works differently in one fundamental way: **a vault is a folder of Markdown files on your computer**, and there is no account or server.
+Besides the web app, Noteriv has a desktop app for Windows, macOS and Linux, built with [Tauri](https://tauri.app/). It shares the editor, the panels and the core plugins with the web app, but works differently in one fundamental way: **a vault is a folder of Markdown files on your computer**, and there is no account or server.
 
 This page lists what is different. Everything not mentioned here works as described in the rest of the documentation.
 

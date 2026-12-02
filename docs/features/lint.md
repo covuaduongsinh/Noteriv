@@ -17,7 +17,7 @@ Noteriv checks for the following issues in the current file:
 
 ### Broken Wiki-Links (Error)
 
-Every `[[target]]` wiki-link in the file is checked against the names and [aliases](./wiki-links.md#note-aliases) of the notes in the vault, without regard to case. If the target matches none of them, the lint panel reports an error. A link written as a path, such as `[[Projects/Plan]]`, is checked by its last part, so it is not reported as broken (after 2.4.13). Ordinary markdown links, such as `[text](Note.md)`, are not checked.
+Every `[[target]]` wiki-link in the file is checked against the names and aliases (the `aliases` [property](./properties.md)) of the notes in the vault, without regard to case. If the target matches none of them, the lint panel reports an error. A link written as a path, such as `[[Projects/Plan]]`, is checked by its last part, so it is not reported as broken. Ordinary markdown links, such as `[text](Note.md)`, are not checked.
 
 ```
 Line 15, Col 3: Broken wiki-link: [[nonexistent-note]]
@@ -25,7 +25,7 @@ Line 15, Col 3: Broken wiki-link: [[nonexistent-note]]
 
 This catches typos in link targets, references to deleted files, and links to files you intended to create but have not yet.
 
-A link or embed of a file that is not a note, such as `![[photo.png]]`, `[[paper.pdf#page=3]]` or `![[Projects.base]]`, is looked up among the other files in the vault, the same way a click on it is (after 3.0.0). It is reported only when no such file exists. In 3.0.0 and earlier every link of this kind was reported as broken.
+A link or embed of a file that is not a note, such as `![[photo.png]]`, `[[paper.pdf#page=3]]` or `![[Projects.base]]`, is looked up among the other files in the vault, the same way a click on it is. It is reported only when no such file exists.
 
 The check considers the display text alias syntax (`[[target|alias]]`) -- only the target portion before the pipe is validated.
 

@@ -108,7 +108,27 @@
         "paren": "thiếu dấu ngoặc đóng",
         "bracket": "thiếu dấu ] của [thuộc tính]",
         "operator": "toán tử chưa có giá trị"
-      }
+      },
+      "matchCase": "Phân biệt chữ hoa, chữ thường",
+      "sortLabel": "Sắp xếp kết quả",
+      "sort": {
+        "relevance": "Như tìm được",
+        "nameAsc": "Tên note (A đến Z)",
+        "nameDesc": "Tên note (Z đến A)",
+        "modifiedNew": "Sửa gần nhất trước",
+        "modifiedOld": "Sửa lâu nhất trước",
+        "createdNew": "Tạo gần nhất trước",
+        "createdOld": "Tạo lâu nhất trước"
+      },
+      "summary": "{results} trong {notes}",
+      "resultCount": {
+        "other": "{count} kết quả"
+      },
+      "noteCount": {
+        "other": "{count} note"
+      },
+      "copyResults": "Chép kết quả",
+      "copied": "Đã chép"
     },
     "bookmarks": {
       "title": "Bookmarks",
@@ -585,7 +605,7 @@
     },
     "graph": {
       "name": "Graph view",
-      "description": "Sơ đồ mọi note và wiki-link giữa chúng, hoặc đồ thị cục bộ của note đang mở theo độ sâu chọn được; tô màu theo thư mục; bấm một note để mở. Ctrl+G hoặc nút ribbon.",
+      "description": "Sơ đồ mọi note và wiki-link giữa chúng, hoặc đồ thị cục bộ của note đang mở theo độ sâu chọn được; tô màu theo thư mục hoặc theo nhóm; hiện thẻ, tệp đính kèm và note chưa tồn tại; chỉnh lực; phát time-lapse; bấm một note để mở. Ctrl+G hoặc nút ribbon.",
       "command": "Mở graph view",
       "localCommand": "Mở đồ thị cục bộ",
       "title": "Graph view",
@@ -607,7 +627,32 @@
       "noNote": "Hãy mở một note trước",
       "depth": "Độ sâu",
       "colorByFolder": "Tô màu theo thư mục",
-      "rootFolder": "(gốc vault)"
+      "rootFolder": "(gốc vault)",
+      "settings": "Cài đặt graph",
+      "restoreDefaults": "Khôi phục mặc định",
+      "filtersTitle": "Bộ lọc",
+      "showTags": "Thẻ",
+      "showAttachments": "Tệp đính kèm",
+      "existingOnly": "Chỉ note đã tồn tại",
+      "showOrphans": "Note không có liên kết",
+      "groupsTitle": "Nhóm",
+      "groupColor": "Màu nhóm",
+      "groupQuery": "Những note thuộc nhóm",
+      "groupPlaceholder": "tag:#việc, path:Thư mục hoặc một tên",
+      "removeGroup": "Xoá nhóm",
+      "newGroup": "Nhóm mới",
+      "displayTitle": "Hiển thị",
+      "arrows": "Mũi tên",
+      "nodeSize": "Cỡ nút",
+      "linkThickness": "Độ dày liên kết",
+      "textFade": "Ẩn tên khi thu nhỏ quá mức",
+      "playTimelapse": "Phát time-lapse",
+      "playing": "Đang phát...",
+      "forcesTitle": "Lực",
+      "centerForce": "Lực hút về tâm",
+      "repelForce": "Lực đẩy",
+      "linkForce": "Lực liên kết",
+      "linkDistance": "Độ dài liên kết"
     },
     "slides": {
       "name": "Trình chiếu",
@@ -716,6 +761,13 @@
       "confirmDeleteColumn": {
         "other": "Xoá cột \"{title}\" cùng {count} thẻ của nó?"
       },
+      "confirmDeleteEmptyColumn": "Xoá cột \"{title}\"?",
+      "confirmDeleteCard": {
+        "other": "Xoá thẻ \"{title}\"? {count} dòng nằm dưới thẻ này mà board không hiện cũng sẽ bị xoá theo."
+      },
+      "hiddenLinesRemoved": {
+        "other": "{count} dòng mà board không hiện cũng sẽ bị xoá theo."
+      },
       "cardPlaceholder": "Nội dung thẻ...",
       "addCardButton": "+ Thêm thẻ",
       "columnPlaceholder": "Tên cột...",
@@ -749,6 +801,10 @@
       "resetZoom": "Về 100%",
       "zoomToFit": "Vừa màn hình",
       "deleteSelected": "Xoá mục đã chọn",
+      "doubleClickToEdit": "Nhấp đúp để sửa",
+      "edgeLabel": "Nhãn",
+      "addWebPage": "Thêm trang web",
+      "addFolder": "Thêm các note trong một thư mục",
       "menu": {
         "duplicate": "Nhân bản",
         "stickyColor": "Màu giấy nhớ",
@@ -756,7 +812,80 @@
         "delete": "Xoá",
         "addText": "Thêm khối chữ",
         "addSticky": "Thêm giấy nhớ",
-        "addImage": "Thêm ảnh"
+        "addImage": "Thêm ảnh",
+        "noColor": "Không màu",
+        "ownColor": "Màu khác",
+        "addWebPage": "Thêm trang web",
+        "addFolder": "Thêm các note trong một thư mục",
+        "open": "Mở",
+        "openInBrowser": "Mở trong trình duyệt",
+        "copyAddress": "Sao chép địa chỉ",
+        "changeAddress": "Đổi địa chỉ...",
+        "showWholeNote": "Hiện cả note",
+        "addLabel": "Thêm nhãn",
+        "editLabel": "Sửa nhãn",
+        "removeLabel": "Bỏ nhãn",
+        "noArrows": "Không mũi tên",
+        "oneArrow": "Một mũi tên",
+        "bothArrows": "Mũi tên ở cả hai đầu"
+      },
+      "colors": {
+        "red": "Đỏ",
+        "orange": "Cam",
+        "yellow": "Vàng",
+        "green": "Xanh lá",
+        "blue": "Xanh dương",
+        "purple": "Tím"
+      },
+      "card": {
+        "open": "Mở",
+        "noFile": "Không có tệp",
+        "noSection": "Note này không có “{part}”.",
+        "empty": "Trống",
+        "imageUnreadable": "Không đọc được ảnh này.",
+        "pdfUnreadable": "Không đọc được tệp PDF này.",
+        "unreadable": "Không đọc được",
+        "playSound": "Phát âm thanh",
+        "playVideo": "Phát video",
+        "pageOf": "Trang {page} / {pages}",
+        "page": "trang {page}",
+        "moreLines": {
+          "other": "… còn {count} dòng nữa"
+        },
+        "oneHeading": "Chỉ hiện một đề mục",
+        "wholeNote": "Cả note",
+        "noAddress": "Chưa có địa chỉ",
+        "unknown": "Một thẻ “{kind}” mà phiên bản này chưa hiển thị được",
+        "unknownPlain": "Một thẻ mà phiên bản này chưa hiển thị được",
+        "openFailed": "Không mở được tệp này ở đây."
+      },
+      "prompt": {
+        "addTitle": "Thêm trang web",
+        "changeTitle": "Đổi địa chỉ",
+        "add": "Thêm",
+        "change": "Đổi",
+        "cancel": "Huỷ",
+        "invalid": "Hãy nhập địa chỉ một trang web, ví dụ https://example.com"
+      },
+      "folder": {
+        "title": "Thêm các note trong một thư mục",
+        "search": "Tìm thư mục...",
+        "top": "Gốc của vault",
+        "notes": {
+          "other": "{count} note"
+        },
+        "vaultEmpty": "Vault này chưa có note nào",
+        "noMatch": "Không có thư mục phù hợp"
+      },
+      "notice": {
+        "folderEmpty": "Thư mục đó không có note nào.",
+        "noneAdded": "Không thêm note nào.",
+        "added": {
+          "other": "Đã thêm {count} note."
+        },
+        "skipped": {
+          "other": "{count} note đã có sẵn trên canvas."
+        }
       }
     },
     "drawing": {
@@ -2274,8 +2403,8 @@
       "networkError": "Lỗi mạng. Hãy kiểm tra kết nối.",
       "syncing": "Đang đồng bộ...",
       "syncFailed": "Đồng bộ thất bại: {error}",
-      "disconnectGitHubTitle": "Ngắt kết nối GitHub",
-      "disconnectGitHubMessage": "Xoá token đã lưu cho vault này?",
+      "disconnectGitHubTitle": "Ngắt đồng bộ Git",
+      "disconnectGitHubMessage": "Xoá token đã lưu cho vault này? Vault sẽ ngừng đồng bộ với GitHub, GitLab, Gitea hoặc Forgejo. Đồng bộ WebDAV không bị ảnh hưởng.",
       "cancel": "Huỷ",
       "disconnect": "Ngắt kết nối",
       "freshCloneTitle": "Clone mới",
@@ -2327,7 +2456,6 @@
       "disconnectRemote": "Ngắt kết nối remote",
       "gitHint": "Kết nối GitHub, GitLab, Gitea hoặc Forgejo để đồng bộ ghi chú giữa các thiết bị.",
       "connectGitHub": "Kết nối GitHub",
-      "customRemoteHint": "Với GitLab hoặc Gitea/Forgejo, nhập URL clone và token có quyền đọc/ghi repository.",
       "tokenPlaceholder": "Personal access token",
       "saving": "Đang lưu...",
       "saveAndSyncRemote": "Lưu và đồng bộ remote",
@@ -2345,7 +2473,55 @@
       "private": "riêng tư",
       "noRepos": "Không tìm thấy repository nào",
       "back": "Quay lại",
-      "connectAndSync": "Kết nối và đồng bộ"
+      "connectAndSync": "Kết nối và đồng bộ",
+      "customRemoteHintGitlab": "Với GitLab, nhập URL clone HTTPS và một access token có scope \"api\". Token chỉ có read_repository và write_repository sẽ không dùng được ở đây. Access token của project hoặc group còn cần vai trò Maintainer (hoặc Developer nếu nhánh không được bảo vệ).",
+      "customRemoteHintGitea": "Với Gitea hoặc Forgejo, nhập URL clone HTTPS và một access token có quyền đọc và ghi repository."
+    },
+    "webdav": {
+      "title": "Đồng bộ WebDAV",
+      "connectedAs": "{folder} với tài khoản {username}",
+      "clientCertificate": "Chứng chỉ client",
+      "noCertificate": "Không có",
+      "formCertificate": "Chứng chỉ client: {name}",
+      "remove": "Gỡ",
+      "change": "Đổi",
+      "choose": "Chọn",
+      "chooseAnother": "Chọn chứng chỉ khác",
+      "certificateShown": "Vault này gửi chứng chỉ \"{name}\" cho máy chủ WebDAV của nó.",
+      "noCertificateChosen": "Chưa chọn chứng chỉ nào. Nếu danh sách trống, hãy cài chứng chỉ trước trong cài đặt của điện thoại: Bảo mật > Mã hoá và thông tin xác thực > Cài đặt chứng chỉ > Chứng chỉ người dùng ứng dụng và VPN.",
+      "certificateHint": "Chỉ cần khi máy chủ đòi chứng chỉ client. Hãy cài chứng chỉ trong cài đặt của điện thoại trước; đa số máy chủ không cần.",
+      "sharedFolder": "Vault \"{name}\" đã đồng bộ với thư mục này. Hai vault chung một thư mục sẽ bị trộn lẫn vào nhau: hãy chọn thư mục từ xa khác.",
+      "passwordGone": "mật khẩu của máy chủ này không còn được lưu. Hãy ngắt kết nối rồi kết nối lại.",
+      "alsoGit": "Vault này cũng đồng bộ với Git. Trên điện thoại, đồng bộ Git sẽ đưa lại ghi chú đã bị xoá trên thiết bị khác, nên việc xoá không giữ được khi cả hai cùng kết nối.",
+      "disconnectTitle": "Ngắt kết nối WebDAV",
+      "disconnectMessage": "Dừng đồng bộ vault này với máy chủ? Ghi chú vẫn còn trên điện thoại và trên máy chủ.",
+      "intro": "Đồng bộ vault này với một thư mục trên máy chủ WebDAV: Nextcloud, ownCloud, NAS, hoặc chính thư mục mà ứng dụng desktop đang đồng bộ.",
+      "addressHint": "Địa chỉ máy chủ phải bắt đầu bằng https://. Với Nextcloud, địa chỉ có dạng https://cloud.example.com/remote.php/dav/files/ten-ban, và mật khẩu có thể là mật khẩu ứng dụng. Chưa dùng được thư mục đã được ứng dụng desktop mã hoá.",
+      "usernamePlaceholder": "Tên đăng nhập",
+      "passwordPlaceholder": "Mật khẩu hoặc mật khẩu ứng dụng",
+      "folderPlaceholder": "Thư mục từ xa, ví dụ /Noteriv",
+      "checking": "Đang kiểm tra...",
+      "saveAndSync": "Lưu và đồng bộ",
+      "encryptedFolder": "Thư mục từ xa này đã được mã hoá. Ứng dụng điện thoại chưa đọc được thư mục mã hoá, nên chưa đồng bộ gì cả.",
+      "certificateWhere": "Cài đặt > Đồng bộ WebDAV > Chứng chỉ client",
+      "certificateNoneChosen": "Máy chủ đòi chứng chỉ client, nhưng vault này chưa chọn chứng chỉ nào. Hãy chọn ở {where}.",
+      "certificateGone": "Chứng chỉ client \"{name}\" không còn trên điện thoại này, hoặc ứng dụng không còn được phép dùng nó. Hãy chọn lại ở {where}.",
+      "certificateRefused": "Máy chủ không chấp nhận chứng chỉ client \"{name}\" ({reason}). Hãy kiểm tra đó đúng là chứng chỉ cần dùng và chưa hết hạn, hoặc chọn chứng chỉ khác ở {where}.",
+      "certificateWrongServer": "Yêu cầu không được gửi: nó dành cho một máy chủ khác với máy chủ đã chọn chứng chỉ client.",
+      "certificateMayNotAccept": "Có thể máy chủ không chấp nhận chứng chỉ client \"{name}\".",
+      "outcome": {
+        "upToDate": "Đã cập nhật",
+        "synced": "Đã đồng bộ: {parts}",
+        "uploaded": "tải lên {count}",
+        "downloaded": "tải về {count}",
+        "deleted": "xoá {count}",
+        "conflictCopies": {
+          "other": "giữ {count} bản xung đột"
+        },
+        "withErrors": {
+          "other": "{done}. {count} tệp không đồng bộ được: {first}"
+        }
+      }
     },
     "layout": {
       "settings": "Cài đặt",
@@ -2375,14 +2551,14 @@
       "welcomeSubtitle": "Trình soạn thảo markdown đẹp cho ghi chú, ý tưởng và mọi thứ bạn muốn lưu lại.",
       "featureWrite": "Viết bằng Markdown với xem trước trực tiếp",
       "featureOrganize": "Sắp xếp ghi chú trong vault và thư mục",
-      "featureSync": "Đồng bộ với GitHub để sao lưu và quản lý phiên bản",
+      "featureSync": "Đồng bộ giữa các thiết bị qua GitHub, GitLab, Gitea, Forgejo hoặc WebDAV",
       "getStarted": "Bắt đầu",
       "vaultTitle": "Tạo vault của bạn",
       "vaultSubtitle": "Vault là thư mục chứa ghi chú của bạn. Hãy đặt tên để bắt đầu.",
       "vaultPlaceholder": "Ghi chú của tôi",
       "continue": "Tiếp tục",
       "connectTitle": "Kết nối GitHub",
-      "connectSubtitle": "Sao lưu và đồng bộ ghi chú lên repo GitHub. Bạn có thể bỏ qua và thiết lập sau.",
+      "connectSubtitle": "Sao lưu và đồng bộ ghi chú lên repo GitHub. Bạn có thể bỏ qua bước này và sau đó kết nối GitHub, GitLab, Gitea, Forgejo hoặc máy chủ WebDAV trong Cài đặt.",
       "generateToken": "Tạo token trên GitHub →",
       "tokenHint": "Chọn quyền \"repo\". Token chỉ được lưu trên thiết bị này.",
       "connect": "Kết nối",
@@ -2399,7 +2575,7 @@
       "doneTitle": "Đã xong!",
       "vaultReady": "Vault \"{name}\" của bạn đã sẵn sàng.",
       "githubConfigured": "Đã cấu hình đồng bộ GitHub.",
-      "connectLater": "Bạn có thể kết nối GitHub sau trong Cài đặt.",
+      "connectLater": "Bạn có thể kết nối GitHub, GitLab, Gitea, Forgejo hoặc máy chủ WebDAV sau trong Cài đặt.",
       "startWriting": "Bắt đầu viết",
       "sampleNotes": "Thêm các note hướng dẫn",
       "sampleNotesHint": "Vài note ngắn giới thiệu liên kết, thẻ và plugin. Xoá lúc nào cũng được. Không thêm khi nối với một repo đã có sẵn note."
@@ -2548,7 +2724,10 @@
       "addCard": "Thêm thẻ",
       "columnPlaceholder": "Tên cột...",
       "add": "Thêm",
-      "addColumn": "Thêm cột"
+      "addColumn": "Thêm cột",
+      "hiddenLines": {
+        "other": "{count} dòng không hiện trên bảng cũng sẽ bị xoá theo."
+      }
     },
     "frontmatter": {
       "emptyTitle": "Chưa có frontmatter",
@@ -2560,7 +2739,10 @@
       "valuePlaceholder": "giá trị",
       "addProperty": "Thêm thuộc tính",
       "commonProperties": "Thuộc tính thường dùng",
-      "custom": "Tuỳ chỉnh"
+      "custom": "Tuỳ chỉnh",
+      "lockedHint": "Quá dài để sửa trên một dòng ở đây. Hãy sửa trong nội dung ghi chú.",
+      "unreadableTitle": "Không đọc được thuộc tính",
+      "unreadableMessage": "Khối ở đầu ghi chú này không phải YAML hợp lệ nên được giữ nguyên. Hãy sửa nó trong nội dung ghi chú."
     },
     "templates": {
       "errorTitle": "Lỗi",

@@ -5,7 +5,9 @@ order: 18
 
 # File List
 
-The file list is the tree of folders and notes in the sidebar. This page covers changing its order, finding the open note in it, and closing all its folders at once. For opening, moving and renaming files, see [Interface](../getting-started/interface.md#file-tree). The features on this page are in the desktop app, and were added after 2.4.13.
+The file list is the tree of folders and notes in the sidebar. This page covers changing its order, finding the open note in it, and closing all its folders at once. For opening, moving and renaming files, see [Interface](../getting-started/interface.md#file-sidebar).
+
+> **Desktop app only.** In the web app the file list always shows folders first, then notes, each sorted by name, and has no sort menu, **Reveal the open note** setting or **Collapse all** button.
 
 ## Sort Order
 

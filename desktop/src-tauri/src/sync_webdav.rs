@@ -43,7 +43,7 @@ pub(crate) const SKIP_DIRS: &[&str] = &[".git", ".noteriv", "node_modules", ".ob
 /// layouts. The rest of the folder (the open tabs of this machine, the
 /// trash, plugins) stays where it is.
 const SETTINGS_DIR: &str = ".noteriv";
-const SETTINGS_FILES: &[&str] = &["bookmarks.json", "types.json", "workspaces.json"];
+const SETTINGS_FILES: &[&str] = &["bookmarks.json", "types.json", "property-types.json", "workspaces.json"];
 
 /// Whether a file is one of the vault's settings files rather than a note.
 pub(crate) fn is_settings_file(rel: &str) -> bool {
@@ -1666,6 +1666,7 @@ mod tests {
             "clip.mp4",
             ".noteriv/bookmarks.json",
             ".noteriv/types.json",
+            ".noteriv/property-types.json",
             ".noteriv/workspaces.json",
         ] {
             assert!(all.allows(yes), "{yes}");

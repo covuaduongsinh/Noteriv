@@ -205,6 +205,40 @@ describe("panels over a VaultAdapter", () => {
     expect(text(el.querySelector(".bl-unlinked .bl-section-empty"))).toBe("No other note names this one without a link.");
   });
 
+  it("BacklinksPanel finds mentions by the note's aliases too and links them as [[path|alias]]", async () => {
+    const adapter = new MemoryVaultAdapter({
+      "proj/Plan.md": "---\naliases:\n  - Roadmap\n  - Plan B\n---\nbody",
+      "C.md": "the roadmap, then Plan B, then plan",
+    });
+    const edits: string[] = [];
+    const editNote = vi.fn(async (id: string, transform: (text: string) => string | null) => {
+      const next = transform((await adapter.readNote(id))!);
+      if (next === null) return false;
+      edits.push(next);
+      await adapter.writeNote(id, next);
+      return true;
+    });
+    const el = await render(createElement(BacklinksPanel, { adapter, noteId: "proj/Plan.md", onNoteOpen: vi.fn(), onClose: vi.fn(), editNote }));
+    const section = el.querySelector(".bl-unlinked")!;
+    // "Plan B" is one mention (the longer name wins over "Plan" inside it).
+    expect(text(section.querySelector(".bl-section .bl-count"))).toBe("3");
+    await act(async () => section.querySelector<HTMLElement>(".bl-link-btn")!.click());
+    expect(edits).toEqual(["the [[proj/Plan|roadmap]], then Plan B, then plan"]);
+  });
+
+  it("BacklinksPanel lists linking notes by name and their lines in order", async () => {
+    const adapter = new MemoryVaultAdapter({ "A.md": "", "z/Beta.md": "x" });
+    adapter.backlinks = async () => [
+      { ref: note("z/Beta.md"), line: 7, snippet: "seven" },
+      { ref: note("Alpha.md"), line: 2, snippet: "two" },
+      { ref: note("z/Beta.md"), line: 3, snippet: "three" },
+    ];
+    const el = await render(createElement(BacklinksPanel, { adapter, noteId: "A.md", onNoteOpen: vi.fn(), onClose: vi.fn() }));
+    const list = el.querySelector(".bl-list")!;
+    expect([...list.querySelectorAll(":scope > .bl-group .bl-file-name")].map(text)).toEqual(["Alpha", "Beta"]);
+    expect([...list.querySelectorAll(":scope > .bl-group .bl-line-num")].map(text)).toEqual(["L2", "L3", "L7"]);
+  });
+
   it("OutgoingLinksPanel follows the editor text: links (unresolved dimmed) and names to link", async () => {
     const onNoteOpen = vi.fn();
     const adapter = vault();

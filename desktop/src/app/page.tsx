@@ -81,7 +81,7 @@ import ConfirmDialogHost, { confirmDialog } from "@/components/ConfirmDialog";
 import { pageTakesOutsideDrops, refuseStrayDrops } from "@/lib/outside-drops";
 import { newNoteFolder, nextTimestampName } from "@/lib/file-list";
 import { setLinkPrefs, setVaultPrefs } from "@/lib/vault-prefs";
-import { invalidateVaultIndex } from "@/lib/vault-index";
+import { invalidateVaultIndex, loadVaultIndex } from "@/lib/vault-index";
 import { unfoldAll } from "@codemirror/language";
 import { foldAllHeadingsAndLists } from "@/lib/editor-extensions";
 import {
@@ -401,6 +401,16 @@ function Home() {
   }, [activeVaultPath]);
   const listFiles = useMemo(
     () => (activeVaultPath ? createDesktopFileLister(activeVaultPath) : async () => []),
+    [activeVaultPath]
+  );
+  // Quick open finds a note by its `aliases` too; ids are the absolute paths listFiles gives.
+  const loadQuickOpenAliases = useMemo(
+    () => async () =>
+      new Map(
+        (activeVaultPath ? await loadVaultIndex(activeVaultPath) : [])
+          .filter((n) => n.aliases.length > 0)
+          .map((n) => [n.filePath, n.aliases] as const)
+      ),
     [activeVaultPath]
   );
   const onImageDrop = useMemo(
@@ -3458,6 +3468,7 @@ function Home() {
       {showQuickOpen && activeVault && (
         <QuickOpen
           load={listFiles}
+          loadAliases={loadQuickOpenAliases}
           labels={{ placeholder: t("desktop.quickOpen.placeholder"), empty: t("desktop.quickOpen.empty") }}
           onSelect={openFile}
           onClose={() => setShowQuickOpen(false)}

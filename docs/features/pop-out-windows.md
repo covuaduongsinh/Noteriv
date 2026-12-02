@@ -7,7 +7,7 @@ order: 22
 
 A pop-out window shows one note in a window of its own, next to the main Noteriv window. Use it to keep a note in view on a second screen, or to write in one note while you look things up in the main window.
 
-Pop-out windows are in the desktop app and were added after 2.4.13. Versions up to 2.4.13 do not have them.
+> **Desktop app only.** The web app has no pop-out windows; open the note in a second browser tab instead.
 
 ## Opening a Pop-Out Window
 

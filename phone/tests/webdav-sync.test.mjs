@@ -5,6 +5,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
+import { parseConflictCopy } from '@noteriv/core/conflict-copy';
+
+import { applyLanguage } from '@/lib/i18n';
 import { vaultFileUri } from '@/lib/sync-state';
 import * as WebDav from '@/lib/webdav-sync';
 
@@ -12,6 +15,9 @@ import { fakeWebDav } from './fake-webdav.mjs';
 import { clock } from './fakes/clock.mjs';
 import * as FS from './fakes/file-system.mjs';
 import * as Storage from './fakes/storage.mjs';
+
+// The messages below are checked in English, whatever language the computer running the tests is set to.
+applyLanguage('en');
 
 let server;
 let realFetch;
@@ -291,7 +297,9 @@ test('the same note edited on two phones keeps both versions', async () => {
   assert.equal(outcome.conflicts, 1);
   const [{ note, copy }] = outcome.conflictCopies;
   assert.equal(note, 'Note.md');
-  assert.match(copy, /^Note \(conflict \d{4}-\d\d-\d\d \d\d-\d\d-\d\d\)\.md$/);
+  // The name git sync, the web app and the server give theirs, so every app shows it as a conflict copy.
+  assert.match(copy, /^Note \(conflict \d{4}-\d\d-\d\d \d{4}\)\.md$/);
+  assert.equal(parseConflictCopy(copy)?.originalPath, 'Note.md');
   assert.equal(await b.text('Note.md'), 'a wrote this');
   assert.equal(await b.text(copy), 'b wrote this before a synced');
 
@@ -802,4 +810,15 @@ test('the outcome of a sync is put in one line', () => {
     WebDav.describeOutcome(outcome({ pulled: 3, errors: ['Bad.md: Downloading failed: the server answered HTTP 500.', 'x'] })),
     'Synced: 3 downloaded. 2 files could not be synced: Bad.md: Downloading failed: the server answered HTTP 500.',
   );
+
+  applyLanguage('vi');
+  try {
+    assert.equal(WebDav.describeOutcome(outcome({})), 'Đã cập nhật');
+    assert.equal(
+      WebDav.describeOutcome(outcome({ pushed: 2, conflicts: 1, errors: ['x'] })),
+      'Đã đồng bộ: tải lên 2, giữ 1 bản xung đột. 1 tệp không đồng bộ được: x',
+    );
+  } finally {
+    applyLanguage('en');
+  }
 });

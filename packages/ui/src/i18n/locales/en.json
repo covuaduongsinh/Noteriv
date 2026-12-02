@@ -108,7 +108,29 @@
         "paren": "a parenthesis is not closed",
         "bracket": "a [property] is not closed",
         "operator": "an operator has no value"
-      }
+      },
+      "matchCase": "Match case",
+      "sortLabel": "Sort results",
+      "sort": {
+        "relevance": "As found",
+        "nameAsc": "Note name (A to Z)",
+        "nameDesc": "Note name (Z to A)",
+        "modifiedNew": "Modified (new to old)",
+        "modifiedOld": "Modified (old to new)",
+        "createdNew": "Created (new to old)",
+        "createdOld": "Created (old to new)"
+      },
+      "summary": "{results} in {notes}",
+      "resultCount": {
+        "one": "{count} result",
+        "other": "{count} results"
+      },
+      "noteCount": {
+        "one": "{count} note",
+        "other": "{count} notes"
+      },
+      "copyResults": "Copy results",
+      "copied": "Copied"
     },
     "bookmarks": {
       "title": "Bookmarks",
@@ -604,7 +626,7 @@
     },
     "graph": {
       "name": "Graph view",
-      "description": "Every note and the wiki-links between them, or the local graph of the open note to a chosen depth; color by folder; click a note to open it. Ctrl+G or the ribbon button.",
+      "description": "Every note and the wiki-links between them, or the local graph of the open note to a chosen depth; color by folder or by groups; show tags, attachments and missing notes; tune the forces; play a time-lapse; click a note to open it. Ctrl+G or the ribbon button.",
       "command": "Open graph view",
       "localCommand": "Open local graph",
       "title": "Graph View",
@@ -627,7 +649,32 @@
       "noNote": "Open a note first",
       "depth": "Depth",
       "colorByFolder": "Color by folder",
-      "rootFolder": "(vault root)"
+      "rootFolder": "(vault root)",
+      "settings": "Graph settings",
+      "restoreDefaults": "Restore defaults",
+      "filtersTitle": "Filters",
+      "showTags": "Tags",
+      "showAttachments": "Attachments",
+      "existingOnly": "Existing notes only",
+      "showOrphans": "Notes with no links",
+      "groupsTitle": "Groups",
+      "groupColor": "Group color",
+      "groupQuery": "Which notes are in the group",
+      "groupPlaceholder": "tag:#work, path:Folder or a name",
+      "removeGroup": "Remove group",
+      "newGroup": "New group",
+      "displayTitle": "Display",
+      "arrows": "Arrows",
+      "nodeSize": "Node size",
+      "linkThickness": "Link thickness",
+      "textFade": "Hide names when zoomed out past",
+      "playTimelapse": "Play time-lapse",
+      "playing": "Playing...",
+      "forcesTitle": "Forces",
+      "centerForce": "Center force",
+      "repelForce": "Repel force",
+      "linkForce": "Link force",
+      "linkDistance": "Link distance"
     },
     "slides": {
       "name": "Slides",
@@ -738,6 +785,15 @@
         "one": "Delete \"{title}\" and its {count} card?",
         "other": "Delete \"{title}\" and its {count} cards?"
       },
+      "confirmDeleteEmptyColumn": "Delete \"{title}\"?",
+      "confirmDeleteCard": {
+        "one": "Delete \"{title}\"? {count} line that the board does not show under this card will be removed with it.",
+        "other": "Delete \"{title}\"? {count} lines that the board does not show under this card will be removed with it."
+      },
+      "hiddenLinesRemoved": {
+        "one": "{count} line that the board does not show will be removed with it.",
+        "other": "{count} lines that the board does not show will be removed with it."
+      },
       "cardPlaceholder": "Card text...",
       "addCardButton": "+ Add card",
       "columnPlaceholder": "Column title...",
@@ -771,6 +827,10 @@
       "resetZoom": "Reset zoom",
       "zoomToFit": "Zoom to fit",
       "deleteSelected": "Delete selected",
+      "doubleClickToEdit": "Double-click to edit",
+      "edgeLabel": "Label",
+      "addWebPage": "Add web page",
+      "addFolder": "Add notes from a folder",
       "menu": {
         "duplicate": "Duplicate",
         "stickyColor": "Sticky Color",
@@ -778,7 +838,84 @@
         "delete": "Delete",
         "addText": "Add Text Node",
         "addSticky": "Add Sticky Note",
-        "addImage": "Add Image"
+        "addImage": "Add Image",
+        "noColor": "No color",
+        "ownColor": "Another color",
+        "addWebPage": "Add Web Page",
+        "addFolder": "Add Notes from a Folder",
+        "open": "Open",
+        "openInBrowser": "Open in Browser",
+        "copyAddress": "Copy Address",
+        "changeAddress": "Change Address...",
+        "showWholeNote": "Show Whole Note",
+        "addLabel": "Add Label",
+        "editLabel": "Edit Label",
+        "removeLabel": "Remove Label",
+        "noArrows": "No Arrows",
+        "oneArrow": "One Arrow",
+        "bothArrows": "Arrows at Both Ends"
+      },
+      "colors": {
+        "red": "Red",
+        "orange": "Orange",
+        "yellow": "Yellow",
+        "green": "Green",
+        "blue": "Blue",
+        "purple": "Purple"
+      },
+      "card": {
+        "open": "Open",
+        "noFile": "No file",
+        "noSection": "This note has no “{part}”.",
+        "empty": "Empty",
+        "imageUnreadable": "This image could not be read.",
+        "pdfUnreadable": "This PDF could not be read.",
+        "unreadable": "Could not be read",
+        "playSound": "Play sound",
+        "playVideo": "Play video",
+        "pageOf": "Page {page} of {pages}",
+        "page": "page {page}",
+        "moreLines": {
+          "one": "… {count} more line",
+          "other": "… {count} more lines"
+        },
+        "oneHeading": "Show one heading",
+        "wholeNote": "Whole note",
+        "noAddress": "No address",
+        "unknown": "A “{kind}” card, which this version cannot show",
+        "unknownPlain": "A card this version cannot show",
+        "openFailed": "This file cannot be opened here."
+      },
+      "prompt": {
+        "addTitle": "Add web page",
+        "changeTitle": "Change address",
+        "add": "Add",
+        "change": "Change",
+        "cancel": "Cancel",
+        "invalid": "Enter the address of a web page, such as https://example.com"
+      },
+      "folder": {
+        "title": "Add notes from a folder",
+        "search": "Search folders...",
+        "top": "Top of the vault",
+        "notes": {
+          "one": "{count} note",
+          "other": "{count} notes"
+        },
+        "vaultEmpty": "This vault has no notes yet",
+        "noMatch": "No matching folders"
+      },
+      "notice": {
+        "folderEmpty": "That folder has no notes.",
+        "noneAdded": "No notes added.",
+        "added": {
+          "one": "Added {count} note.",
+          "other": "Added {count} notes."
+        },
+        "skipped": {
+          "one": "{count} was already on the canvas.",
+          "other": "{count} were already on the canvas."
+        }
       }
     },
     "drawing": {
@@ -2313,8 +2450,8 @@
       "networkError": "Network error. Check your connection.",
       "syncing": "Syncing...",
       "syncFailed": "Sync failed: {error}",
-      "disconnectGitHubTitle": "Disconnect GitHub",
-      "disconnectGitHubMessage": "Remove the stored token for this vault?",
+      "disconnectGitHubTitle": "Disconnect Git sync",
+      "disconnectGitHubMessage": "Remove the stored token for this vault? It stops syncing with GitHub, GitLab, Gitea or Forgejo. WebDAV sync is not affected.",
       "cancel": "Cancel",
       "disconnect": "Disconnect",
       "freshCloneTitle": "Fresh Clone",
@@ -2367,7 +2504,6 @@
       "disconnectRemote": "Disconnect Remote",
       "gitHint": "Connect GitHub, GitLab, Gitea, or Forgejo to sync notes across devices.",
       "connectGitHub": "Connect GitHub",
-      "customRemoteHint": "For GitLab or Gitea/Forgejo, enter the clone URL and a token with repository read/write access.",
       "tokenPlaceholder": "Personal access token",
       "saving": "Saving...",
       "saveAndSyncRemote": "Save & Sync Remote",
@@ -2385,7 +2521,57 @@
       "private": "private",
       "noRepos": "No repositories found",
       "back": "Back",
-      "connectAndSync": "Connect & Sync"
+      "connectAndSync": "Connect & Sync",
+      "customRemoteHintGitlab": "For GitLab, enter the HTTPS clone URL and an access token with the \"api\" scope. A token with only read_repository and write_repository will not work here. A project or group access token also needs the Maintainer role (Developer if the branch is not protected).",
+      "customRemoteHintGitea": "For Gitea or Forgejo, enter the HTTPS clone URL and an access token with read and write access to repositories."
+    },
+    "webdav": {
+      "title": "WebDAV Sync",
+      "connectedAs": "{folder} as {username}",
+      "clientCertificate": "Client certificate",
+      "noCertificate": "None",
+      "formCertificate": "Client certificate: {name}",
+      "remove": "Remove",
+      "change": "Change",
+      "choose": "Choose",
+      "chooseAnother": "Choose another",
+      "certificateShown": "This vault shows the certificate \"{name}\" to its WebDAV server.",
+      "noCertificateChosen": "No certificate was chosen. If the list was empty, install the certificate first in the phone's settings: Security > Encryption & credentials > Install a certificate > VPN & app user certificate.",
+      "certificateHint": "Only for a server that asks for a client certificate. Install it in the phone's settings first; most servers need none.",
+      "sharedFolder": "The vault \"{name}\" already syncs with this folder. Two vaults in one folder would be mixed into each other: choose another remote folder.",
+      "passwordGone": "the password for this server is no longer stored. Disconnect and connect again.",
+      "alsoGit": "This vault also syncs with Git. On the phone, Git sync brings back a note that was deleted on another device, so deletions do not last while both are connected.",
+      "disconnectTitle": "Disconnect WebDAV",
+      "disconnectMessage": "Stop syncing this vault with the server? Your notes stay on the phone and on the server.",
+      "intro": "Sync this vault with a folder on a WebDAV server: Nextcloud, ownCloud, a NAS, or the same folder the desktop app syncs with.",
+      "addressHint": "The server address has to start with https://. For Nextcloud it looks like https://cloud.example.com/remote.php/dav/files/your-name, and the password can be an app password. A folder the desktop app encrypted cannot be used yet.",
+      "usernamePlaceholder": "Username",
+      "passwordPlaceholder": "Password or app password",
+      "folderPlaceholder": "Remote folder, for example /Noteriv",
+      "checking": "Checking...",
+      "saveAndSync": "Save & Sync",
+      "encryptedFolder": "This remote folder is encrypted. The phone app cannot read an encrypted folder yet, so nothing was synced.",
+      "certificateWhere": "Settings > WebDAV Sync > Client certificate",
+      "certificateNoneChosen": "The server asks for a client certificate, and none is chosen for this vault. Choose one under {where}.",
+      "certificateGone": "The client certificate \"{name}\" is no longer on this phone, or this app may no longer use it. Choose it again under {where}.",
+      "certificateRefused": "The server did not accept the client certificate \"{name}\" ({reason}). Check that it is the right one and has not expired, or choose another under {where}.",
+      "certificateWrongServer": "The request was not sent: it is for another server than the one the client certificate was chosen for.",
+      "certificateMayNotAccept": "The server may not accept the client certificate \"{name}\".",
+      "outcome": {
+        "upToDate": "Up to date",
+        "synced": "Synced: {parts}",
+        "uploaded": "{count} uploaded",
+        "downloaded": "{count} downloaded",
+        "deleted": "{count} deleted",
+        "conflictCopies": {
+          "one": "{count} conflict copy kept",
+          "other": "{count} conflict copies kept"
+        },
+        "withErrors": {
+          "one": "{done}. {count} file could not be synced: {first}",
+          "other": "{done}. {count} files could not be synced: {first}"
+        }
+      }
     },
     "layout": {
       "settings": "Settings",
@@ -2415,14 +2601,14 @@
       "welcomeSubtitle": "A beautiful markdown editor for your notes, ideas, and everything in between.",
       "featureWrite": "Write in Markdown with live preview",
       "featureOrganize": "Organize notes in vaults and folders",
-      "featureSync": "Sync with GitHub for backup & versioning",
+      "featureSync": "Sync across devices with GitHub, GitLab, Gitea, Forgejo or WebDAV",
       "getStarted": "Get Started",
       "vaultTitle": "Create Your Vault",
       "vaultSubtitle": "A vault is a folder where your notes live. Give it a name to get started.",
       "vaultPlaceholder": "My Notes",
       "continue": "Continue",
       "connectTitle": "Connect GitHub",
-      "connectSubtitle": "Back up and sync your notes to a GitHub repo. You can skip this and set it up later.",
+      "connectSubtitle": "Back up and sync your notes to a GitHub repo. You can skip this and later connect GitHub, GitLab, Gitea, Forgejo or a WebDAV server in Settings.",
       "generateToken": "Generate a token on GitHub →",
       "tokenHint": "Select the \"repo\" scope. Your token stays on this device.",
       "connect": "Connect",
@@ -2439,7 +2625,7 @@
       "doneTitle": "You're All Set!",
       "vaultReady": "Your vault \"{name}\" is ready.",
       "githubConfigured": "GitHub sync is configured.",
-      "connectLater": "You can connect GitHub later in Settings.",
+      "connectLater": "You can connect GitHub, GitLab, Gitea, Forgejo or a WebDAV server later in Settings.",
       "startWriting": "Start Writing",
       "sampleNotes": "Add the getting started notes",
       "sampleNotesHint": "A few short notes on links, tags and plugins. Delete them any time. Not added when you connect a repository that already has notes."
@@ -2597,7 +2783,11 @@
       "addCard": "Add card",
       "columnPlaceholder": "Column title...",
       "add": "Add",
-      "addColumn": "Add column"
+      "addColumn": "Add column",
+      "hiddenLines": {
+        "one": "{count} line that the board does not show will be removed with it.",
+        "other": "{count} lines that the board does not show will be removed with it."
+      }
     },
     "frontmatter": {
       "emptyTitle": "No Frontmatter",
@@ -2609,7 +2799,10 @@
       "valuePlaceholder": "value",
       "addProperty": "Add Property",
       "commonProperties": "Common properties",
-      "custom": "Custom"
+      "custom": "Custom",
+      "lockedHint": "Too long for one line here. Edit it in the note's text.",
+      "unreadableTitle": "Properties cannot be read",
+      "unreadableMessage": "The block at the top of this note is not valid YAML, so it is left as it is. Fix it in the note's text."
     },
     "templates": {
       "errorTitle": "Error",

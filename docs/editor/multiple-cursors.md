@@ -5,7 +5,7 @@ order: 11
 
 # Multiple Cursors
 
-You can put several cursors in a note and type at all of them at once. This is useful for making the same change on several lines, such as adding a prefix to each item of a list. It works in live mode and source mode. Versions up to 2.4.13 do not have it.
+You can put several cursors in a note and type at all of them at once. This is useful for making the same change on several lines, such as adding a prefix to each item of a list. It works in live mode and source mode, in the web app and the desktop app.
 
 ## Adding Cursors
 

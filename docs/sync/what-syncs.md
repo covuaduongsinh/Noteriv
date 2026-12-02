@@ -5,9 +5,9 @@ order: 6
 
 # What Syncs
 
-[Folder sync](./folder-sync.md) and [WebDAV sync](./webdav-sync.md) do not carry every file in the vault. Notes and other text files always sync. Images, PDFs, audio and video each have a switch. You can leave whole folders out, and you can add the vault's bookmarks, property types and saved layouts.
+In the desktop app, [folder sync](./folder-sync.md) and WebDAV sync do not carry every file in the vault. Notes and other text files always sync. Images, PDFs, audio and video each have a switch. You can leave whole folders out, and you can add the vault's bookmarks, property types and saved layouts.
 
-These options are in the desktop app and were added after 2.4.13. Versions up to 2.4.13 have none of them: what they sync is fixed.
+> **Desktop app only.** In the web app, what syncs is fixed: see [What is synced](./index.md#what-is-synced) in the sync overview. The [Android app](../mobile/android-app.md)'s WebDAV sync carries notes, images and PDFs, with no switches.
 
 Git sync is not affected by anything on this page. What it commits is decided by the vault's `.gitignore` file: see [Git Sync](./git-sync.md).
 
@@ -26,7 +26,7 @@ The options are in Settings > Sync, under **Additional Sync Provider**. They app
 
 Things to know:
 
-- The choice is saved in Noteriv's settings on this device, not in the vault. There is one choice. It is used for folder sync or WebDAV sync, whichever you have picked, and for every vault you open on this device.
+- The choice is saved in Noteriv's settings on this device, not in the vault, separately for each vault. It is used for folder sync or WebDAV sync, whichever you have picked for that vault.
 - The choice is not synced. Set it on each device. Your devices do not have to make the same choice.
 - A change is used from the next sync on.
 
@@ -36,8 +36,6 @@ These file types sync whatever you choose:
 
 - Notes and text: `.md`, `.markdown`, `.txt`
 - Vault files: `.canvas`, `.drawing`, `.base`, `.json`, `.csv`, `.css`, `.yaml`, `.yml`
-
-`.base` files (see [Bases](../views/bases.md)) are synced after 2.4.13. Versions up to 2.4.13 leave them on the device.
 
 Upper and lower case in a file ending make no difference: `Photo.PNG` is an image.
 
@@ -66,7 +64,7 @@ Your other devices keep their own choice. A device that still syncs those files 
 Once a sync has run without the files, Noteriv keeps no record of them. When you turn the kind back on, or take the folder off the list, they are picked up as on a first sync:
 
 - A file that is on one side only is copied to the other, where the sync direction allows it.
-- A file that is on both sides and differs is kept in both versions, as described under Conflicts for [folder sync](./folder-sync.md#conflicts) and [WebDAV sync](./webdav-sync.md#conflicts).
+- A file that is on both sides and differs is kept in both versions, as described under [Conflicts](./folder-sync.md#conflicts) for folder sync. WebDAV sync keeps a `(conflict …)` copy in the same way.
 - Nothing is deleted. A file you deleted on one side while it was left out comes back from the other.
 
 ## Audio and Video
@@ -108,7 +106,7 @@ This list is separate from [Excluded files](../features/file-settings.md#exclude
 | File | Holds |
 |---|---|
 | `.noteriv/bookmarks.json` | The vault's [bookmarks](../features/bookmarks.md) and their groups |
-| `.noteriv/types.json` | The types given to the vault's [properties](../features/properties.md) |
+| `.noteriv/types.json` | Property types as upstream Noteriv stores them. This edition keeps the types of the vault's [properties](../features/properties.md) in `.noteriv/property-types.json`, which is not synced yet |
 | `.noteriv/workspaces.json` | The vault's [saved layouts](../features/workspaces.md) |
 
 Bookmarks and layouts point to files and folders by their path from the top of the vault, so they work on a device that keeps the vault in a different place.
@@ -134,4 +132,4 @@ The same rule applies the first time a device syncs with the option on, if it al
 
 ### With Encryption
 
-With [WebDAV encryption](./webdav-sync.md#encryption) on, the contents of these files are encrypted like those of any other file. Their names, and the name of the `.noteriv` folder, are readable on the server.
+With WebDAV encryption on (desktop WebDAV sync can encrypt file contents with a password), the contents of these files are encrypted like those of any other file. Their names, and the name of the `.noteriv` folder, are readable on the server.

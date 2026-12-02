@@ -27,7 +27,7 @@ For a feature, describe the problem it solves before the solution you have in mi
 | `desktop/` | The desktop app (Tauri; the UI is a static Next.js export) |
 | `packages/core` | Platform-neutral logic shared by both apps (`@noteriv/core`) |
 | `packages/ui` | Shared UI: editor, Markdown rendering, panels, the i18n catalogs (`@noteriv/ui`) |
-| `packages/plugins` | The seventeen core plugins |
+| `packages/plugins` | The core plugins |
 | `packages/plugin-api` | The plugin API types |
 | `e2e/` | End-to-end tests (Playwright) and the desktop smoke test |
 | `mcp/` | The [MCP server](mcp/index.md) |

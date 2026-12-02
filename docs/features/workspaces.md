@@ -7,7 +7,7 @@ order: 21
 
 A workspace layout is the arrangement of the window, saved under a name: the tabs that are open, the split, the file list and the side panels. Save one for each way you work, such as writing or reviewing, and bring any of them back when you need it.
 
-Layouts are in the desktop app and were added after 2.4.13. Versions up to 2.4.13 do not have them.
+> **Desktop app only.** The web app has no saved layouts. It reopens the tabs you had open by itself.
 
 ## What a Layout Remembers
 
@@ -17,7 +17,7 @@ Layouts are in the desktop app and were added after 2.4.13. Versions up to 2.4.1
 | Split | The note in the right pane of a [split](../editor/split-editor.md) |
 | View mode | Live, source or view, and the view mode set for a single note |
 | File list | The folders that are open, whether the sidebar is collapsed, and its width |
-| Side panels | Which of these are open: the outline, the links panel, the footnotes panel, the tag pane, the All properties panel and the lint panel |
+| Side panels | Which of these are open: the outline, the backlinks panel, the outgoing links panel, the tag pane and the All properties panel |
 
 A layout does not hold:
 
@@ -55,7 +55,7 @@ Open **Manage Workspace Layouts** and click the layout's name, or its **Load** b
 - Notes with unsaved changes are saved first. If a note cannot be saved, the layout is not loaded.
 - The tabs that are open now are closed, and the tabs of the layout are opened in their place.
 - The split, the view mode, the file list and the pinned tabs are set from the layout.
-- The six side panels are set from the layout too. A panel that was not open when the layout was saved is closed.
+- The five side panels are set from the layout too. A panel that was not open when the layout was saved is closed.
 - The layout becomes the current one, and the layouts window closes.
 
 If some of the layout's notes have been deleted, renamed or moved since it was saved, they are skipped and the status bar says so:
@@ -77,11 +77,10 @@ The number counts every tab of the layout. The words after it are `split` and th
 | Name in the line | Panel |
 |---|---|
 | `outline` | Outline panel |
-| `backlinks` | Links panel |
-| `footnotes` | Footnotes panel |
+| `backlinks` | Backlinks panel |
+| `outgoing` | Outgoing links panel |
 | `tags` | Tag pane |
 | `properties` | [All properties panel](./properties.md#all-properties-panel) |
-| `lint` | Lint panel |
 
 Each layout has four buttons:
 

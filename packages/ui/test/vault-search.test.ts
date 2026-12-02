@@ -132,4 +132,59 @@ describe("VaultSearch with operators and replace", () => {
     expect(edits).toEqual({ "a.md": "new text, new", "c.md": "new here" });
     expect(host!.textContent).toContain("Replaced in 2 notes");
   });
+
+  it("Aa matches case (evaluated here, not by the backend), counts the results and copies them", async () => {
+    const { input, search } = await mount({ "a.md": "Cat here\ncat there", "b.md": "no cats", "c.md": "CAT" });
+    await act(async () => host!.querySelector<HTMLElement>('[aria-label="Match case"]')!.click());
+    await typeInto(input, "Cat");
+    await settle();
+    expect(search).not.toHaveBeenCalled();
+    expect([...host!.querySelectorAll('[role="option"]')].map((o) => o.textContent)).toEqual(["a:1Cat here"]);
+    expect(host!.querySelector(".search-result-count")!.textContent).toBe("1 result in 1 note");
+
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const copy = [...host!.querySelectorAll("button")].find((b) => b.textContent === "Copy results")!;
+    await act(async () => copy.click());
+    expect(writeText).toHaveBeenCalledWith("a\n  1: Cat here");
+    expect(copy.textContent).toBe("Copied");
+  });
+
+  it("sorts the results by note name or date, keeping each note's lines together", async () => {
+    const { input, adapter } = await mount({ "b.md": "x one\nx two", "a.md": "x", "c.md": "x" });
+    adapter.noteDates = async () => ({
+      "a.md": { createdAt: 1, modifiedAt: 30 },
+      "b.md": { createdAt: 2, modifiedAt: 10 },
+      "c.md": { createdAt: 3, modifiedAt: 20 },
+    });
+    await typeInto(input, "x OR y");
+    await settle();
+    const select = host!.querySelector<HTMLSelectElement>('select[aria-label="Sort results"]')!;
+    const choose = async (value: string) => {
+      await act(async () => {
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await settle();
+    };
+    const names = () => [...host!.querySelectorAll('[role="option"]')].map((o) => o.querySelector(".search-result-file")!.textContent + (o.querySelector(".search-result-line")?.textContent ?? ""));
+    await choose("nameDesc");
+    expect(names()).toEqual(["c:1", "b:1", "b:2", "a:1"]);
+    await choose("modifiedNew");
+    expect(names()).toEqual(["a:1", "c:1", "b:1", "b:2"]);
+  });
+});
+
+describe("VaultSearch helpers", () => {
+  it("sortRows leaves the order alone for relevance and puts notes without dates last", async () => {
+    const { sortRows } = await import("../src/panels/VaultSearch");
+    const rows = [
+      { ref: ref("z.md"), line: 2, text: "" },
+      { ref: ref("a.md"), line: 1, text: "" },
+      { ref: ref("m.md"), line: 1, text: "" },
+    ];
+    expect(sortRows(rows, "relevance")).toBe(rows);
+    const dates = { "id:z.md": { createdAt: 5, modifiedAt: 5 }, "id:a.md": { createdAt: 9, modifiedAt: 9 } };
+    expect(sortRows(rows, "createdOld", dates).map((r) => r.ref.path)).toEqual(["z.md", "a.md", "m.md"]);
+  });
 });

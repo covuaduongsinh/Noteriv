@@ -1,15 +1,22 @@
 /**
  * Conflict copies: when sync finds a note changed on both sides it keeps the local version at the note's path and
  * saves the other version next to it as `<name> (conflict YYYY-MM-DD HHmm[ N]).<ext>` (web server and desktop git
- * sync use the same pattern). This recognises such a path and tells which note it belongs to.
+ * sync use the same pattern, and so does the phone's WebDAV sync). This recognises such a path and tells which note it
+ * belongs to.
+ *
+ * It also reads the older WebDAV form `<name> (conflict YYYY-MM-DD HH-mm-ss[ N]).<ext>` (local time, to the second),
+ * which the phone wrote before it took the shared name and the desktop's WebDAV sync still writes.
  */
 
-const CONFLICT_RE = /^(.*) \(conflict (\d{4}-\d{2}-\d{2}) (\d{2})(\d{2})(?: \d+)?\)(\.[^./]*)?$/;
+const CONFLICT_RE = /^(.*) \(conflict (\d{4}-\d{2}-\d{2}) (?:(\d{2})(\d{2})|(\d{2})-(\d{2})-\d{2})(?: \d+)?\)(\.[^./]*)?$/;
 
 export interface ConflictCopyInfo {
   /** Vault-relative path of the note the copy belongs to. */
   originalPath: string;
-  /** When the conflict was found, as written in the name (UTC), e.g. `2026-10-17 01:53`. */
+  /**
+   * When the conflict was found, as written in the name, e.g. `2026-10-17 01:53`: UTC for the shared form, the
+   * writing device's own time for the older WebDAV form.
+   */
   stamp: string;
 }
 
@@ -17,9 +24,9 @@ export interface ConflictCopyInfo {
 export function parseConflictCopy(path: string): ConflictCopyInfo | null {
   const m = CONFLICT_RE.exec(path);
   if (!m) return null;
-  const [, stem, date, hh, mm, ext] = m;
+  const [, stem, date, hh, mm, oldHh, oldMm, ext] = m;
   if (!stem || stem.endsWith("/")) return null;
-  return { originalPath: `${stem}${ext ?? ""}`, stamp: `${date} ${hh}:${mm}` };
+  return { originalPath: `${stem}${ext ?? ""}`, stamp: `${date} ${hh ?? oldHh}:${mm ?? oldMm}` };
 }
 
 export function isConflictCopy(path: string): boolean {

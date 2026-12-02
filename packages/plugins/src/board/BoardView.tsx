@@ -20,6 +20,12 @@ export interface BoardLabels {
   addCard: string;
   deleteColumn: string;
   confirmDeleteColumn: (title: string, count: number) => string;
+  /** A column with no cards, asked only when it still holds lines the board does not show. */
+  confirmDeleteEmptyColumn: (title: string) => string;
+  /** A card with `count` lines (sub-items, notes) under it that the board does not show. */
+  confirmDeleteCard: (title: string, count: number) => string;
+  /** Appended to a column question: `count` hidden lines go with the column. */
+  hiddenLinesRemoved: (count: number) => string;
   cardPlaceholder: string;
   addCardButton: string;
   columnPlaceholder: string;
@@ -67,11 +73,6 @@ function MetaChip({ meta }: { meta: BoardMeta }) {
       {meta.value}
     </span>
   );
-}
-
-/** "1 line that the board does not show", for the delete questions. */
-function hiddenLinesLabel(count: number): string {
-  return `${count} ${count === 1 ? "line" : "lines"} that the board does not show`;
 }
 
 // Movement (px) before a pointer-down becomes a drag. Below this, treat as a click.
@@ -243,10 +244,10 @@ export function BoardView({ content, onChange, labels }: BoardViewProps) {
     const card = board.columns.find((c) => c.id === colId)?.cards.find((c) => c.id === cardId);
     const hidden = card ? hiddenLineCount(card) : 0;
     if (card && hidden > 0) {
-      if (!confirm(`Delete "${card.text}"? ${hiddenLinesLabel(hidden)} under this card will be removed with it.`)) return;
+      if (!confirm(labels.confirmDeleteCard(card.text, hidden))) return;
     }
     emitChange(removeCard(board, colId, cardId));
-  }, [board, emitChange]);
+  }, [board, emitChange, labels]);
 
   const handleToggleCard = useCallback((colId: string, cardId: string) => {
     emitChange(toggleCard(board, colId, cardId));
@@ -279,8 +280,8 @@ export function BoardView({ content, onChange, labels }: BoardViewProps) {
       // Sub-items and notes under the cards are in the file but not on the board: say so before they go.
       const question = col.cards.length > 0
         ? labels.confirmDeleteColumn(col.title, col.cards.length)
-        : `Delete "${col.title}"?`;
-      const lines = hidden > 0 ? ` ${hiddenLinesLabel(hidden)} will be removed with it.` : "";
+        : labels.confirmDeleteEmptyColumn(col.title);
+      const lines = hidden > 0 ? ` ${labels.hiddenLinesRemoved(hidden)}` : "";
       if (!confirm(question + lines)) return;
     }
     emitChange(removeColumn(board, colId));

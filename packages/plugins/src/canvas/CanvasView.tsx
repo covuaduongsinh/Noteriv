@@ -1,7 +1,9 @@
 // Canvas board (nodes, edges, freehand strokes), shared by web and desktop since 2.5b. Ported from the web app's
-// CanvasView, itself a port of desktop's Canvas.tsx. All I/O goes through `CanvasServices` (see services.ts): note
-// previews and the note picker, opening a note, images. The document is the tab's content: JSON, after a frontmatter
-// block when the file has one (web notes carry `canvas: true`; desktop `.canvas` files are plain JSON).
+// CanvasView, itself a port of desktop's Canvas.tsx; brought up to upstream 3.0.7 (web page cards, file cards by
+// kind, notes from a folder, edge labels / ends / colours, a colour of one's own). All I/O goes through
+// `CanvasServices` (see services.ts): note previews and the note picker, opening a note or a web page, images and
+// other files. The document is the tab's content: JSON, after a frontmatter block when the file has one (web notes
+// carry `canvas: true`; desktop `.canvas` files are plain JSON).
 
 import React, {
   useState,
@@ -14,26 +16,45 @@ import {
   CanvasData,
   CanvasNode,
   CanvasEdge,
+  CanvasEnd,
+  CanvasSide,
+  CANVAS_COLORS,
+  arrowHeadPath,
+  canvasBounds,
+  canvasColorCss,
+  cardsForFiles,
   createTextNode,
   createFileNode,
   createGroupNode,
+  createLinkNode,
   createStickyNode,
   createImageNode,
   createDrawingNode,
   createEdge,
+  edgeEnds,
+  edgeGeometry,
+  edgeSides,
+  fileCardKind,
+  headingSubpath,
+  isHexColor,
+  notesInFolder,
+  pastedWebUrl,
   serializeCanvas,
   parseCanvas,
   getAnchorPoint,
-  edgeSides,
   generateId,
   recalcEdgeSides,
+  recalcEdgesFor,
   STICKY_COLORS,
-  CANVAS_COLORS,
-  canvasColorCss,
-  canvasColorName,
   stickyBackground,
 } from "@noteriv/core/canvas-utils";
 import { splitFrontmatter } from "@noteriv/core/frontmatter-utils";
+import { CardChrome, cardColor } from "./CardChrome";
+import { edgeEndFields, folderNotice } from "./card-logic";
+import { FileCard } from "./FileCard";
+import { LinkCard } from "./LinkCard";
+import { useImageUrl, useSeen } from "./media";
+import { AddressPrompt, FolderPicker, HeadingMenu } from "./Pickers";
 import type { CanvasLabels, CanvasServices } from "./services";
 
 // ─── Props ───
@@ -45,20 +66,6 @@ interface CanvasViewProps {
   labels: CanvasLabels;
 }
 
-/** Display URL of an image node's target (resolved asynchronously: a data: URL on desktop). */
-function useImageUrl(services: CanvasServices, target: string | undefined): string | null {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    setUrl(null);
-    if (target) void services.imageUrl(target).then((u) => !cancelled && setUrl(u));
-    return () => {
-      cancelled = true;
-    };
-  }, [services, target]);
-  return url;
-}
-
 // ─── Constants ───
 
 const MIN_ZOOM = 0.15;
@@ -66,7 +73,6 @@ const MAX_ZOOM = 3;
 const ZOOM_STEP = 0.1;
 const MIN_NODE_W = 100;
 const MIN_NODE_H = 60;
-const NODE_COLORS = ["", "red", "orange", "yellow", "green", "blue", "purple"];
 
 type CanvasTool = "select" | "text" | "sticky" | "image" | "draw";
 
@@ -76,54 +82,41 @@ const DRAW_STROKE_COLORS = [
 
 // ─── Sub-components ───
 
-function EdgeMarkerDefs() {
-  return (
-    <defs>
-      <marker id="canvas-arrowhead" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="strokeWidth">
-        <path d="M0,0 L10,4 L0,8 Z" className="canvas-edge-arrowhead" />
-      </marker>
-    </defs>
-  );
-}
-
-function EdgeLine({ edge, nodes, selected, onClick }: { edge: CanvasEdge; nodes: CanvasNode[]; selected: boolean; onClick: (id: string, e: React.MouseEvent) => void; }) {
+function EdgeLine({ edge, nodes, selected, hideLabel, onClick, onDoubleClick, onContextMenu }: {
+  edge: CanvasEdge; nodes: CanvasNode[]; selected: boolean;
+  /** While the label is being typed, the box it is typed in stands in its place. */
+  hideLabel: boolean;
+  onClick: (id: string, e: React.MouseEvent) => void;
+  onDoubleClick: (id: string) => void;
+  onContextMenu: (id: string, e: React.MouseEvent) => void;
+}) {
   const fromNode = nodes.find((n) => n.id === edge.fromNode);
   const toNode = nodes.find((n) => n.id === edge.toNode);
   if (!fromNode || !toNode) return null;
 
   // A JSON Canvas file may leave the sides out: they are then chosen from where the two cards are.
   const sides = edgeSides(edge, fromNode, toNode);
-  const from = getAnchorPoint(fromNode, sides.from);
-  const to = getAnchorPoint(toNode, sides.to);
-
-  const sideOffset = 60;
-  const cp1 = { ...from };
-  const cp2 = { ...to };
-  if (sides.from === "right") cp1.x += sideOffset;
-  else if (sides.from === "left") cp1.x -= sideOffset;
-  else if (sides.from === "bottom") cp1.y += sideOffset;
-  else cp1.y -= sideOffset;
-
-  if (sides.to === "right") cp2.x += sideOffset;
-  else if (sides.to === "left") cp2.x -= sideOffset;
-  else if (sides.to === "bottom") cp2.y += sideOffset;
-  else cp2.y -= sideOffset;
-
-  const d = `M${from.x},${from.y} C${cp1.x},${cp1.y} ${cp2.x},${cp2.y} ${to.x},${to.y}`;
-  const midX = (from.x + to.x) / 2;
-  const midY = (from.y + to.y) / 2;
+  const { path, from, to, middle } = edgeGeometry(fromNode, toNode, sides.from, sides.to);
+  const ends = edgeEnds(edge);
+  const color = canvasColorCss(edge.color);
+  const headClass = `canvas-edge-arrowhead${selected ? " selected" : ""}`;
+  const headStyle = color ? { fill: color } : undefined;
 
   return (
-    <g>
-      <path d={d} fill="none" stroke="transparent" strokeWidth={14} style={{ pointerEvents: "stroke", cursor: "pointer" }} onClick={(e) => onClick(edge.id, e)} />
-      <path d={d} className={`canvas-edge-line${selected ? " selected" : ""}`} markerEnd="url(#canvas-arrowhead)" style={edge.color ? { stroke: canvasColorCss(edge.color) } : undefined} />
-      {edge.label && <text x={midX} y={midY - 8} className="canvas-edge-label">{edge.label}</text>}
+    // The handlers are on the group: the line itself lies over the wider path and takes the clicks that land on it.
+    <g className="canvas-edge" onClick={(e) => onClick(edge.id, e)} onDoubleClick={() => onDoubleClick(edge.id)} onContextMenu={(e) => onContextMenu(edge.id, e)}>
+      <path d={path} fill="none" stroke="transparent" strokeWidth={14} style={{ pointerEvents: "stroke", cursor: "pointer" }} />
+      <path d={path} className={`canvas-edge-line${selected ? " selected" : ""}`} style={color ? { stroke: color } : undefined} />
+      {/* Drawn as shapes of their own so that they take the edge's colour */}
+      {ends.to === "arrow" && <path d={arrowHeadPath(to, sides.to)} className={headClass} style={headStyle} />}
+      {ends.from === "arrow" && <path d={arrowHeadPath(from, sides.from)} className={headClass} style={headStyle} />}
+      {edge.label && !hideLabel && <text x={middle.x} y={middle.y} className="canvas-edge-label">{edge.label}</text>}
     </g>
   );
 }
 
-function TextNodeView({ node, selected, editing, onPointerDown, onDoubleClick, onTextChange, onTextBlur, onAnchorPointerDown, onResizePointerDown, onContextMenu }: {
-  node: CanvasNode; selected: boolean; editing: boolean;
+function TextNodeView({ node, selected, editing, placeholder, onPointerDown, onDoubleClick, onTextChange, onTextBlur, onAnchorPointerDown, onResizePointerDown, onContextMenu }: {
+  node: CanvasNode; selected: boolean; editing: boolean; placeholder: string;
   onPointerDown: (id: string, e: React.PointerEvent) => void; onDoubleClick: (id: string) => void;
   onTextChange: (id: string, text: string) => void; onTextBlur: () => void;
   onAnchorPointerDown: (nodeId: string, side: string, e: React.PointerEvent) => void;
@@ -138,71 +131,27 @@ function TextNodeView({ node, selected, editing, onPointerDown, onDoubleClick, o
     }
   }, [editing]);
 
+  const color = cardColor(node.color);
+
   return (
-    <div className={`canvas-node canvas-node-text${selected ? " selected" : ""}`} data-color={canvasColorName(node.color) ?? (node.color || undefined)}
-      style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
+    <div className={`canvas-node canvas-node-text${selected ? " selected" : ""}`} data-color={color.name}
+      style={{ left: node.x, top: node.y, width: node.width, height: node.height, ...color.style }}
       onPointerDown={(e) => onPointerDown(node.id, e)} onDoubleClick={() => onDoubleClick(node.id)} onContextMenu={(e) => onContextMenu(node.id, e)}>
       <div className="canvas-node-body">
         {editing ? (
           <textarea ref={textareaRef} value={node.text || ""} onChange={(e) => onTextChange(node.id, e.target.value)} onBlur={onTextBlur} onPointerDown={(e) => e.stopPropagation()} />
         ) : (
-          <div className="node-text-display">{node.text || "Double-click to edit"}</div>
+          <div className="node-text-display">{node.text || placeholder}</div>
         )}
       </div>
-      {selected && (
-        <>
-          <div className="canvas-resize-handle nw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "nw", e); }} />
-          <div className="canvas-resize-handle ne" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "ne", e); }} />
-          <div className="canvas-resize-handle sw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "sw", e); }} />
-          <div className="canvas-resize-handle se" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "se", e); }} />
-        </>
-      )}
-      <div className="canvas-edge-anchor top" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "top", e); }} />
-      <div className="canvas-edge-anchor bottom" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "bottom", e); }} />
-      <div className="canvas-edge-anchor left" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "left", e); }} />
-      <div className="canvas-edge-anchor right" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "right", e); }} />
+      <CardChrome node={node} selected={selected} onAnchorPointerDown={onAnchorPointerDown} onResizePointerDown={onResizePointerDown} />
     </div>
   );
 }
 
-function FileNodeView({ node, selected, preview, noteName, onPointerDown, onDoubleClick, onAnchorPointerDown, onResizePointerDown, onContextMenu }: {
-  node: CanvasNode; selected: boolean; preview: string; noteName: string;
-  onPointerDown: (id: string, e: React.PointerEvent) => void; onDoubleClick: (id: string) => void;
-  onAnchorPointerDown: (nodeId: string, side: string, e: React.PointerEvent) => void;
-  onResizePointerDown: (nodeId: string, corner: string, e: React.PointerEvent) => void;
-  onContextMenu: (id: string, e: React.MouseEvent) => void;
-}) {
-  return (
-    <div className={`canvas-node canvas-node-file${selected ? " selected" : ""}`} data-color={canvasColorName(node.color) ?? (node.color || undefined)}
-      style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
-      onPointerDown={(e) => onPointerDown(node.id, e)} onDoubleClick={() => onDoubleClick(node.id)} onContextMenu={(e) => onContextMenu(node.id, e)}>
-      <div className="canvas-node-header">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-          <path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M9 1v4h4" stroke="currentColor" strokeWidth="1.3" />
-        </svg>
-        <span className="file-name">{noteName || "Unknown"}</span>
-      </div>
-      <div className="canvas-node-body">{preview || "Loading..."}</div>
-      {selected && (
-        <>
-          <div className="canvas-resize-handle nw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "nw", e); }} />
-          <div className="canvas-resize-handle ne" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "ne", e); }} />
-          <div className="canvas-resize-handle sw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "sw", e); }} />
-          <div className="canvas-resize-handle se" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "se", e); }} />
-        </>
-      )}
-      <div className="canvas-edge-anchor top" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "top", e); }} />
-      <div className="canvas-edge-anchor bottom" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "bottom", e); }} />
-      <div className="canvas-edge-anchor left" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "left", e); }} />
-      <div className="canvas-edge-anchor right" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "right", e); }} />
-    </div>
-  );
-}
-
-function GroupNodeView({ node, selected, editingLabel, defaultLabel, onPointerDown, onDoubleClick, onLabelChange, onLabelBlur, onResizePointerDown, onContextMenu }: {
+function GroupNodeView({ node, services, selected, editingLabel, defaultLabel, onPointerDown, onDoubleClick, onLabelChange, onLabelBlur, onResizePointerDown, onContextMenu }: {
   defaultLabel: string;
-  node: CanvasNode; selected: boolean; editingLabel: boolean;
+  node: CanvasNode; services: CanvasServices; selected: boolean; editingLabel: boolean;
   onPointerDown: (id: string, e: React.PointerEvent) => void; onDoubleClick: (id: string) => void;
   onLabelChange: (id: string, label: string) => void; onLabelBlur: () => void;
   onResizePointerDown: (nodeId: string, corner: string, e: React.PointerEvent) => void;
@@ -213,9 +162,23 @@ function GroupNodeView({ node, selected, editingLabel, defaultLabel, onPointerDo
     if (editingLabel && inputRef.current) { inputRef.current.focus(); inputRef.current.select(); }
   }, [editingLabel]);
 
+  const color = cardColor(node.color);
+  // A background picture, as a canvas made in Obsidian can give a group.
+  const groupRef = useRef<HTMLDivElement>(null);
+  const seen = useSeen(groupRef);
+  const background = useImageUrl(services, node.background, seen).url;
+  const backgroundStyle: React.CSSProperties = background
+    ? {
+        backgroundImage: `url("${background}")`,
+        backgroundPosition: "center",
+        backgroundRepeat: node.backgroundStyle === "repeat" ? "repeat" : "no-repeat",
+        backgroundSize: node.backgroundStyle === "repeat" ? "auto" : node.backgroundStyle === "ratio" ? "contain" : "cover",
+      }
+    : {};
+
   return (
-    <div className={`canvas-node canvas-node-group${selected ? " selected" : ""}`} data-color={canvasColorName(node.color) ?? (node.color || undefined)}
-      style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
+    <div ref={groupRef} className={`canvas-node canvas-node-group${selected ? " selected" : ""}`} data-color={color.name}
+      style={{ left: node.x, top: node.y, width: node.width, height: node.height, ...(background ? { borderColor: color.style.borderColor } : color.style), ...backgroundStyle }}
       onPointerDown={(e) => onPointerDown(node.id, e)} onDoubleClick={() => onDoubleClick(node.id)} onContextMenu={(e) => onContextMenu(node.id, e)}>
       <div className="canvas-group-label">
         {editingLabel ? (
@@ -223,20 +186,13 @@ function GroupNodeView({ node, selected, editingLabel, defaultLabel, onPointerDo
             onKeyDown={(e) => { if (e.key === "Enter") onLabelBlur(); }} onPointerDown={(e) => e.stopPropagation()} />
         ) : (node.label || defaultLabel)}
       </div>
-      {selected && (
-        <>
-          <div className="canvas-resize-handle nw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "nw", e); }} />
-          <div className="canvas-resize-handle ne" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "ne", e); }} />
-          <div className="canvas-resize-handle sw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "sw", e); }} />
-          <div className="canvas-resize-handle se" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "se", e); }} />
-        </>
-      )}
+      <CardChrome node={node} selected={selected} anchors={false} onAnchorPointerDown={() => {}} onResizePointerDown={onResizePointerDown} />
     </div>
   );
 }
 
-function StickyNoteView({ node, selected, editing, onPointerDown, onDoubleClick, onTextChange, onTextBlur, onAnchorPointerDown, onResizePointerDown, onContextMenu }: {
-  node: CanvasNode; selected: boolean; editing: boolean;
+function StickyNoteView({ node, selected, editing, placeholder, onPointerDown, onDoubleClick, onTextChange, onTextBlur, onAnchorPointerDown, onResizePointerDown, onContextMenu }: {
+  node: CanvasNode; selected: boolean; editing: boolean; placeholder: string;
   onPointerDown: (id: string, e: React.PointerEvent) => void; onDoubleClick: (id: string) => void;
   onTextChange: (id: string, text: string) => void; onTextBlur: () => void;
   onAnchorPointerDown: (nodeId: string, side: string, e: React.PointerEvent) => void;
@@ -258,21 +214,10 @@ function StickyNoteView({ node, selected, editing, onPointerDown, onDoubleClick,
         {editing ? (
           <textarea ref={textareaRef} value={node.text || ""} onChange={(e) => onTextChange(node.id, e.target.value)} onBlur={onTextBlur} onPointerDown={(e) => e.stopPropagation()} />
         ) : (
-          <div className="sticky-text-display">{node.text || "Double-click to edit"}</div>
+          <div className="sticky-text-display">{node.text || placeholder}</div>
         )}
       </div>
-      {selected && (
-        <>
-          <div className="canvas-resize-handle nw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "nw", e); }} />
-          <div className="canvas-resize-handle ne" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "ne", e); }} />
-          <div className="canvas-resize-handle sw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "sw", e); }} />
-          <div className="canvas-resize-handle se" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "se", e); }} />
-        </>
-      )}
-      <div className="canvas-edge-anchor top" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "top", e); }} />
-      <div className="canvas-edge-anchor bottom" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "bottom", e); }} />
-      <div className="canvas-edge-anchor left" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "left", e); }} />
-      <div className="canvas-edge-anchor right" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "right", e); }} />
+      <CardChrome node={node} selected={selected} onAnchorPointerDown={onAnchorPointerDown} onResizePointerDown={onResizePointerDown} />
     </div>
   );
 }
@@ -285,12 +230,15 @@ function ImageNodeView({ node, services, selected, onPointerDown, onDoubleClick,
   onContextMenu: (id: string, e: React.MouseEvent) => void;
 }) {
   // node.file: a link target from `vault.saveAttachment`/`listAttachments`, or an older form (web attachment id,
-  // desktop absolute path) the host still resolves.
-  const src = useImageUrl(services, node.file);
+  // desktop absolute path) the host still resolves. Read once the card has been on screen.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const seen = useSeen(cardRef);
+  const src = useImageUrl(services, node.file, seen).url;
+  const color = cardColor(node.color);
 
   return (
-    <div className={`canvas-node canvas-node-image${selected ? " selected" : ""}`} data-color={canvasColorName(node.color) ?? (node.color || undefined)}
-      style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
+    <div ref={cardRef} className={`canvas-node canvas-node-image${selected ? " selected" : ""}`} data-color={color.name}
+      style={{ left: node.x, top: node.y, width: node.width, height: node.height, ...color.style }}
       onPointerDown={(e) => onPointerDown(node.id, e)} onDoubleClick={() => onDoubleClick(node.id)} onContextMenu={(e) => onContextMenu(node.id, e)}>
       {src ? (
         <img src={src} alt="" draggable={false} />
@@ -303,18 +251,26 @@ function ImageNodeView({ node, services, selected, onPointerDown, onDoubleClick,
           </svg>
         </div>
       )}
-      {selected && (
-        <>
-          <div className="canvas-resize-handle nw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "nw", e); }} />
-          <div className="canvas-resize-handle ne" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "ne", e); }} />
-          <div className="canvas-resize-handle sw" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "sw", e); }} />
-          <div className="canvas-resize-handle se" onPointerDown={(e) => { e.stopPropagation(); onResizePointerDown(node.id, "se", e); }} />
-        </>
-      )}
-      <div className="canvas-edge-anchor top" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "top", e); }} />
-      <div className="canvas-edge-anchor bottom" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "bottom", e); }} />
-      <div className="canvas-edge-anchor left" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "left", e); }} />
-      <div className="canvas-edge-anchor right" onPointerDown={(e) => { e.stopPropagation(); onAnchorPointerDown(node.id, "right", e); }} />
+      <CardChrome node={node} selected={selected} onAnchorPointerDown={onAnchorPointerDown} onResizePointerDown={onResizePointerDown} />
+    </div>
+  );
+}
+
+/** A card of a kind this version does not know. It keeps its place; what it holds is not shown. */
+function UnknownNodeView({ node, selected, labels, onPointerDown, onAnchorPointerDown, onResizePointerDown, onContextMenu }: {
+  node: CanvasNode; selected: boolean; labels: CanvasLabels;
+  onPointerDown: (id: string, e: React.PointerEvent) => void;
+  onAnchorPointerDown: (nodeId: string, side: string, e: React.PointerEvent) => void;
+  onResizePointerDown: (nodeId: string, corner: string, e: React.PointerEvent) => void;
+  onContextMenu: (id: string, e: React.MouseEvent) => void;
+}) {
+  const kind = typeof node.extra?.type === "string" ? node.extra.type : "";
+  return (
+    <div className={`canvas-node canvas-node-unknown${selected ? " selected" : ""}`}
+      style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
+      onPointerDown={(e) => onPointerDown(node.id, e)} onContextMenu={(e) => onContextMenu(node.id, e)}>
+      <div className="canvas-card-status">{kind ? labels.card.unknown(kind) : labels.card.unknownPlain}</div>
+      <CardChrome node={node} selected={selected} onAnchorPointerDown={onAnchorPointerDown} onResizePointerDown={onResizePointerDown} />
     </div>
   );
 }
@@ -358,14 +314,14 @@ function FilePicker({ notes, onSelect, onClose, labels }: {
     const q = query.toLowerCase();
     return notes.filter((f) => f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q));
   }, [notes, query]);
-
-  useEffect(() => { setSelectedIndex(0); }, [query]);
+  const active = Math.min(selectedIndex, Math.max(filtered.length - 1, 0));
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); setSelectedIndex((i) => Math.min(i + 1, filtered.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setSelectedIndex((i) => Math.max(i - 1, 0)); }
-    else if (e.key === "Enter" && filtered[selectedIndex]) { e.preventDefault(); onSelect(filtered[selectedIndex].noteId); }
-    else if (e.key === "Escape") onClose();
+    if (e.key === "ArrowDown") { e.preventDefault(); setSelectedIndex(Math.min(active + 1, filtered.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setSelectedIndex(Math.max(active - 1, 0)); }
+    else if (e.key === "Enter" && filtered[active]) { e.preventDefault(); onSelect(filtered[active].noteId); }
+    // Kept from the canvas's own Escape handler, which would also clear what is selected.
+    else if (e.key === "Escape") { e.stopPropagation(); onClose(); }
   };
 
   return (
@@ -376,16 +332,16 @@ function FilePicker({ notes, onSelect, onClose, labels }: {
             <circle cx="7" cy="7" r="5" stroke="var(--text-muted)" strokeWidth="1.3" />
             <path d="M11 11l3 3" stroke="var(--text-muted)" strokeWidth="1.3" strokeLinecap="round" />
           </svg>
-          <input ref={inputRef} type="text" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={handleKeyDown} placeholder={labels.searchNotes} />
+          <input ref={inputRef} type="text" value={query} onChange={(e) => { setQuery(e.target.value); setSelectedIndex(0); }} onKeyDown={handleKeyDown} placeholder={labels.searchNotes} />
         </div>
         <div className="canvas-file-picker-list">
           {filtered.slice(0, 50).map((f, i) => (
-            <button key={f.noteId} className={`canvas-file-picker-item${i === selectedIndex ? " active" : ""}`} onClick={() => onSelect(f.noteId)}>
+            <button key={f.noteId} className={`canvas-file-picker-item${i === active ? " active" : ""}`} onClick={() => onSelect(f.noteId)}>
               <span>{f.name.replace(/\.(md|markdown)$/i, "")}</span>
               <span className="file-path">{f.path}</span>
             </button>
           ))}
-          {filtered.length === 0 && <div style={{ padding: "16px", textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>{notes === null ? labels.loading : labels.noMatchingNotes}</div>}
+          {filtered.length === 0 && <div className="canvas-picker-empty">{notes === null ? labels.loading : labels.noMatchingNotes}</div>}
         </div>
       </div>
     </div>
@@ -421,7 +377,7 @@ function ImagePicker({ services, labels, onSelect, onClose }: { services: Canvas
   };
 
   return (
-    <div className="canvas-file-picker" onClick={onClose}>
+    <div className="canvas-file-picker" onClick={onClose} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <div className="canvas-file-picker-inner" onClick={(e) => e.stopPropagation()}>
         <div className="canvas-file-picker-header" style={{ justifyContent: "space-between" }}>
           <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>{labels.pickImage}</span>
@@ -446,54 +402,133 @@ function ImagePicker({ services, labels, onSelect, onClose }: { services: Canvas
   );
 }
 
-function CanvasContextMenu({ x, y, nodeId, nodeType, nodeColor, labels, onDelete, onColorChange, onStickyColorChange, onDuplicate, onAddTextNode, onAddStickyNote, onAddImage, onClose }: {
-  labels: CanvasLabels["menu"];
-  x: number; y: number; nodeId: string | null; nodeType?: string; nodeColor?: string;
-  onDelete: () => void; onColorChange: (color: string) => void; onStickyColorChange: (color: string) => void;
-  onDuplicate: () => void; onAddTextNode: () => void; onAddStickyNote: () => void; onAddImage: () => void; onClose: () => void;
+/** The row of colours in a menu: none, the six presets, and one of the user's own. */
+function ColorRow({ current, labels, onPick, onPickOwn }: {
+  current: string;
+  labels: CanvasLabels;
+  onPick: (color: string) => void;
+  /** A colour from the colour chooser. It is applied as it is chosen, so the menu stays open. */
+  onPickOwn: (color: string) => void;
 }) {
+  return (
+    <>
+      <div style={{ padding: "4px 10px", fontSize: 11, color: "var(--text-muted)" }}>{labels.menu.color}</div>
+      <div className="canvas-context-submenu">
+        <div className={`canvas-color-dot${current === "" ? " active" : ""}`} style={{ background: "var(--bg-hover)" }} title={labels.menu.noColor} onClick={() => onPick("")} />
+        {CANVAS_COLORS.map((c) => (
+          <div key={c.preset} className={`canvas-color-dot${current === c.preset ? " active" : ""}`} style={{ background: c.hex }} title={labels.colors[c.name] ?? c.name} onClick={() => onPick(c.preset)} />
+        ))}
+        <label className={`canvas-color-dot canvas-color-own${isHexColor(current) ? " active" : ""}`} style={isHexColor(current) ? { background: current } : undefined} title={labels.menu.ownColor}>
+          <input type="color" value={/^#[0-9a-f]{6}$/i.test(current) ? current : "#888888"} onChange={(e) => onPickOwn(e.target.value)} />
+        </label>
+      </div>
+    </>
+  );
+}
+
+/** What a right-click landed on, which decides what the menu offers. */
+type MenuTarget = { kind: "canvas" } | { kind: "node"; node: CanvasNode } | { kind: "edge"; edge: CanvasEdge };
+
+interface MenuActions {
+  onDelete: () => void;
+  onDuplicate: () => void;
+  onColorChange: (color: string, keepOpen?: boolean) => void;
+  onStickyColorChange: (color: string) => void;
+  onAddTextNode: () => void;
+  onAddStickyNote: () => void;
+  onAddImage: () => void;
+  onAddWebPage: () => void;
+  onAddFolder: () => void;
+  onOpen: () => void;
+  onCopyAddress: () => void;
+  onChangeAddress: () => void;
+  onShowWholeNote: () => void;
+  onEditLabel: () => void;
+  onRemoveLabel: () => void;
+  onEdgeEnds: (from: CanvasEnd, to: CanvasEnd) => void;
+  onClose: () => void;
+}
+
+function CanvasContextMenu({ x, y, target, labels, actions }: { x: number; y: number; target: MenuTarget; labels: CanvasLabels; actions: MenuActions }) {
+  const { onClose } = actions;
   useEffect(() => {
     const handleClick = () => onClose();
     window.addEventListener("click", handleClick);
     return () => window.removeEventListener("click", handleClick);
   }, [onClose]);
 
+  const menu = labels.menu;
+  const node = target.kind === "node" ? target.node : null;
+  const edge = target.kind === "edge" ? target.edge : null;
+  const ends = edge ? edgeEnds(edge) : null;
+  const endChoices: { label: string; from: CanvasEnd; to: CanvasEnd }[] = [
+    { label: menu.noArrows, from: "none", to: "none" },
+    { label: menu.oneArrow, from: "none", to: "arrow" },
+    { label: menu.bothArrows, from: "arrow", to: "arrow" },
+  ];
+
   return (
     <div className="canvas-context-menu" style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
-      {nodeId && (
+      {node && (
         <>
-          <button className="canvas-context-item" onClick={onDuplicate}>{labels.duplicate}</button>
-          <div className="canvas-context-divider" />
-          {nodeType === "sticky" ? (
+          {node.type === "link" && (
             <>
-              <div style={{ padding: "4px 10px", fontSize: 11, color: "var(--text-muted)" }}>{labels.stickyColor}</div>
+              <button className="canvas-context-item" onClick={actions.onOpen}>{menu.openInBrowser}</button>
+              <button className="canvas-context-item" onClick={actions.onCopyAddress}>{menu.copyAddress}</button>
+              <button className="canvas-context-item" onClick={actions.onChangeAddress}>{menu.changeAddress}</button>
+              <div className="canvas-context-divider" />
+            </>
+          )}
+          {node.type === "file" && (
+            <>
+              <button className="canvas-context-item" onClick={actions.onOpen}>{menu.open}</button>
+              {node.subpath && fileCardKind(node.file || "") !== "pdf" && (
+                <button className="canvas-context-item" onClick={actions.onShowWholeNote}>{menu.showWholeNote}</button>
+              )}
+              <div className="canvas-context-divider" />
+            </>
+          )}
+          <button className="canvas-context-item" onClick={actions.onDuplicate}>{menu.duplicate}</button>
+          <div className="canvas-context-divider" />
+          {node.type === "sticky" ? (
+            <>
+              <div style={{ padding: "4px 10px", fontSize: 11, color: "var(--text-muted)" }}>{menu.stickyColor}</div>
               <div className="canvas-context-submenu">
                 {Object.entries(STICKY_COLORS).map(([name, hex]) => (
-                  <div key={name} className={`canvas-sticky-color-dot${nodeColor === name ? " active" : ""}`} style={{ background: hex }} onClick={() => onStickyColorChange(name)} />
+                  <div key={name} className={`canvas-sticky-color-dot${node.color === name ? " active" : ""}`} style={{ background: hex }} onClick={() => actions.onStickyColorChange(name)} />
                 ))}
               </div>
             </>
-          ) : nodeType !== "drawing" ? (
-            <>
-              <div style={{ padding: "4px 10px", fontSize: 11, color: "var(--text-muted)" }}>{labels.color}</div>
-              <div className="canvas-context-submenu">
-                {NODE_COLORS.map((c) => (
-                  <div key={c || "none"} className={`canvas-color-dot${(canvasColorName(nodeColor) ?? nodeColor ?? "") === c ? " active" : ""}`}
-                    style={{ background: c ? ({ red: "#e55", orange: "#e93", yellow: "#ec5", green: "#5b5", blue: "#58c", purple: "#a6e" } as Record<string, string>)[c] : "var(--bg-hover)" }}
-                    onClick={() => onColorChange(c)} />
-                ))}
-              </div>
-            </>
+          ) : node.type !== "drawing" && node.type !== "unknown" ? (
+            <ColorRow current={node.color || ""} labels={labels} onPick={(color) => actions.onColorChange(color)} onPickOwn={(color) => actions.onColorChange(color, true)} />
           ) : null}
           <div className="canvas-context-divider" />
-          <button className="canvas-context-item danger" onClick={onDelete}>{labels.delete}</button>
+          <button className="canvas-context-item danger" onClick={actions.onDelete}>{menu.delete}</button>
         </>
       )}
-      {!nodeId && (
+      {edge && ends && (
         <>
-          <button className="canvas-context-item" onClick={onAddTextNode}>{labels.addText}</button>
-          <button className="canvas-context-item" onClick={onAddStickyNote}>{labels.addSticky}</button>
-          <button className="canvas-context-item" onClick={onAddImage}>{labels.addImage}</button>
+          <button className="canvas-context-item" onClick={actions.onEditLabel}>{edge.label ? menu.editLabel : menu.addLabel}</button>
+          {edge.label && <button className="canvas-context-item" onClick={actions.onRemoveLabel}>{menu.removeLabel}</button>}
+          <div className="canvas-context-divider" />
+          {endChoices.map((choice) => (
+            <button key={choice.label} className={`canvas-context-item${ends.from === choice.from && ends.to === choice.to ? " active" : ""}`} onClick={() => actions.onEdgeEnds(choice.from, choice.to)}>
+              {choice.label}
+            </button>
+          ))}
+          <div className="canvas-context-divider" />
+          <ColorRow current={edge.color || ""} labels={labels} onPick={(color) => actions.onColorChange(color)} onPickOwn={(color) => actions.onColorChange(color, true)} />
+          <div className="canvas-context-divider" />
+          <button className="canvas-context-item danger" onClick={actions.onDelete}>{menu.delete}</button>
+        </>
+      )}
+      {target.kind === "canvas" && (
+        <>
+          <button className="canvas-context-item" onClick={actions.onAddTextNode}>{menu.addText}</button>
+          <button className="canvas-context-item" onClick={actions.onAddStickyNote}>{menu.addSticky}</button>
+          <button className="canvas-context-item" onClick={actions.onAddImage}>{menu.addImage}</button>
+          <button className="canvas-context-item" onClick={actions.onAddWebPage}>{menu.addWebPage}</button>
+          <button className="canvas-context-item" onClick={actions.onAddFolder}>{menu.addFolder}</button>
         </>
       )}
     </div>
@@ -503,17 +538,13 @@ function CanvasContextMenu({ x, y, nodeId, nodeType, nodeColor, labels, onDelete
 function Minimap({ nodes, panX, panY, zoom, viewportWidth, viewportHeight }: {
   nodes: CanvasNode[]; panX: number; panY: number; zoom: number; viewportWidth: number; viewportHeight: number;
 }) {
-  if (nodes.length === 0) return null;
+  const bounds = canvasBounds(nodes);
+  if (!bounds) return null;
 
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const n of nodes) {
-    minX = Math.min(minX, n.x); minY = Math.min(minY, n.y);
-    maxX = Math.max(maxX, n.x + n.width); maxY = Math.max(maxY, n.y + n.height);
-  }
   const pad = 100;
-  minX -= pad; minY -= pad; maxX += pad; maxY += pad;
-  const worldW = maxX - minX;
-  const worldH = maxY - minY;
+  const minX = bounds.minX - pad, minY = bounds.minY - pad;
+  const worldW = bounds.maxX + pad - minX;
+  const worldH = bounds.maxY + pad - minY;
   const mmW = 160;
   const mmH = 100;
   const scale = Math.min(mmW / worldW, mmH / worldH);
@@ -551,12 +582,19 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
   const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
   const [isPanning, setIsPanning] = useState(false);
   const [isDraggingNode, setIsDraggingNode] = useState(false);
   const [showFilePicker, setShowFilePicker] = useState(false);
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [imagePicker, setImagePicker] = useState<{ atX: number; atY: number; replacingNodeId: string | null } | null>(null);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; nodeId: string | null } | null>(null);
-  const [filePreviews, setFilePreviews] = useState<Record<string, string>>({});
+  // Asking for a web address: for a new card (and where to put it), or to change the address of one.
+  const [addressPrompt, setAddressPrompt] = useState<{ nodeId: string | null; at?: { x: number; y: number } } | null>(null);
+  // The list of a note's headings, opened from a note card.
+  const [headingMenu, setHeadingMenu] = useState<{ nodeId: string; x: number; y: number; headings: string[] } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; nodeId: string | null; edgeId?: string } | null>(null);
+  // A short message about what was just done, such as how many cards were added.
+  const [notice, setNotice] = useState<string | null>(null);
   const [viewportSize, setViewportSize] = useState({ w: 800, h: 600 });
 
   const [activeTool, setActiveTool] = useState<CanvasTool>("select");
@@ -575,13 +613,12 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
   const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const nodeDragRef = useRef<{ nodeId: string; startX: number; startY: number; nodePositions: Map<string, { x: number; y: number }> } | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const loadedRef = useRef(true); // content already parsed via lazy useState init above
+  // Where the pointer last was over the canvas, so a pasted address lands there.
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const didFitRef = useRef(false);
-  const measuredRef = useRef(false);
+  // The viewport's size once it has been measured for real (not the initial default): fitting before frames wrong.
+  const measuredRef = useRef<{ w: number; h: number } | null>(null);
 
-  // File nodes keep whatever reference they were made with: a vault path (since 2.5b), a web note id or a desktop
-  // absolute path (older canvases). `services.note` resolves all three to a name and the start of the note.
-  const [noteNames, setNoteNames] = useState<Record<string, string>>({});
   const [filePickerNotes, setFilePickerNotes] = useState<{ noteId: string; name: string; path: string }[] | null>(null);
 
   useEffect(() => {
@@ -597,21 +634,10 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     };
   }, [showFilePicker, services]);
 
-  // ─── Load file-node previews ───
+  // Take the keyboard when the canvas opens, so its shortcuts work without a click on it first.
   useEffect(() => {
-    async function loadPreviews() {
-      const fileNodes = canvasData.nodes.filter((n) => n.type === "file" && n.file);
-      for (const node of fileNodes) {
-        const ref = node.file!;
-        if (filePreviews[ref] !== undefined) continue;
-        const note = await services.note(ref).catch(() => null);
-        setFilePreviews((prev) => ({ ...prev, [ref]: note ? note.content.slice(0, 300) : labels.noteNotFound }));
-        if (note) setNoteNames((prev) => ({ ...prev, [ref]: note.name }));
-      }
-    }
-    loadPreviews();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canvasData.nodes, services]);
+    viewportRef.current?.focus({ preventScroll: true });
+  }, []);
 
   // ─── Observe viewport size ───
   useEffect(() => {
@@ -620,7 +646,7 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
-        if (width > 0 && height > 0) measuredRef.current = true;
+        if (width > 0 && height > 0) measuredRef.current = { w: width, h: height };
         setViewportSize({ w: width, h: height });
       }
     });
@@ -684,6 +710,9 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
 
     e.preventDefault();
     setContextMenu(null);
+    // The press is cancelled above, so the browser does not move the focus here by itself; without it the canvas's
+    // keys would go nowhere.
+    viewportRef.current?.focus({ preventScroll: true });
 
     if (activeTool === "draw") {
       const world = screenToWorld(e.clientX, e.clientY);
@@ -699,11 +728,15 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     setSelectedNodeIds(new Set());
     setSelectedEdgeId(null);
     setEditingNodeId(null);
+    setEditingEdgeId(null);
+    setHeadingMenu(null);
     dragStartRef.current = { x: e.clientX, y: e.clientY, panX, panY };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
   }, [panX, panY, activeTool, screenToWorld]);
 
   const handleViewportPointerMove = useCallback((e: React.PointerEvent) => {
+    lastPointerRef.current = { x: e.clientX, y: e.clientY };
+
     if (isDrawing) {
       const world = screenToWorld(e.clientX, e.clientY);
       const newPoint = [world.x, world.y];
@@ -779,26 +812,41 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     if (isPanning) {
       setIsPanning(false);
       dragStartRef.current = null;
-      (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+      try { (e.target as HTMLElement).releasePointerCapture(e.pointerId); } catch {}
     }
 
     if (isDraggingNode) {
       setIsDraggingNode(false);
+      const drag = nodeDragRef.current;
       nodeDragRef.current = null;
-      updateCanvas((prev) => ({ ...prev, edges: prev.edges.map((edge) => recalcEdgeSides(edge, prev.nodes)) }));
+      // The cards that ended up somewhere else. A plain click moves nothing, and must not count as a change.
+      const moved = new Set<string>();
+      if (drag) {
+        for (const n of canvasData.nodes) {
+          const start = drag.nodePositions.get(n.id);
+          if (start && (start.x !== n.x || start.y !== n.y)) moved.add(n.id);
+        }
+      }
+      if (moved.size > 0) {
+        // Recalculate the sides of the edges on the cards that moved.
+        updateCanvas((prev) => ({ ...prev, edges: recalcEdgesFor(prev.edges, prev.nodes, moved) }));
+      }
     }
 
     if (drawingEdge) {
       const world = screenToWorld(e.clientX, e.clientY);
-      const targetNode = canvasData.nodes.find((n) => n.id !== drawingEdge.fromNode && world.x >= n.x && world.x <= n.x + n.width && world.y >= n.y && world.y <= n.y + n.height);
+      const under = (n: CanvasNode) =>
+        n.id !== drawingEdge.fromNode && world.x >= n.x && world.x <= n.x + n.width && world.y >= n.y && world.y <= n.y + n.height;
+      // A card inside a group is what was aimed at, not the group around it.
+      const targetNode = canvasData.nodes.find((n) => n.type !== "group" && under(n)) ?? canvasData.nodes.find((n) => n.type === "group" && under(n));
       if (targetNode) {
         const fromNode = canvasData.nodes.find((n) => n.id === drawingEdge.fromNode);
         if (fromNode) {
           const exists = canvasData.edges.some((edge) => (edge.fromNode === drawingEdge.fromNode && edge.toNode === targetNode.id) || (edge.fromNode === targetNode.id && edge.toNode === drawingEdge.fromNode));
           if (!exists) {
-            const fromSide = drawingEdge.fromSide as "top" | "bottom" | "left" | "right";
+            const fromSide = drawingEdge.fromSide as CanvasSide;
             const opposite: Record<string, string> = { top: "bottom", bottom: "top", left: "right", right: "left" };
-            const toSide = (opposite[fromSide] || "left") as "top" | "bottom" | "left" | "right";
+            const toSide = (opposite[fromSide] || "left") as CanvasSide;
             const newEdge = createEdge(drawingEdge.fromNode, targetNode.id, fromSide, toSide);
             const recalced = recalcEdgeSides(newEdge, canvasData.nodes);
             updateCanvas((prev) => ({ ...prev, edges: [...prev.edges, recalced] }));
@@ -810,7 +858,12 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
 
     if (resizing) {
       setResizing(null);
-      updateCanvas((prev) => ({ ...prev, edges: prev.edges.map((edge) => recalcEdgeSides(edge, prev.nodes)) }));
+      const node = canvasData.nodes.find((n) => n.id === resizing.nodeId);
+      const changed = node && (node.x !== resizing.origX || node.y !== resizing.origY || node.width !== resizing.origW || node.height !== resizing.origH);
+      if (changed) {
+        // Recalculate the sides of the edges on the card that was resized.
+        updateCanvas((prev) => ({ ...prev, edges: recalcEdgesFor(prev.edges, prev.nodes, new Set([resizing.nodeId])) }));
+      }
     }
   }, [isDrawing, isPanning, isDraggingNode, drawingEdge, resizing, canvasData.nodes, canvasData.edges, screenToWorld, updateCanvas, drawStrokeColor, drawStrokeWidth]);
 
@@ -860,21 +913,35 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     nodeDragRef.current = { nodeId, startX: e.clientX, startY: e.clientY, nodePositions: positions };
   }, [selectedNodeIds, editingNodeId, canvasData.nodes]);
 
+  /** Open what a card points at: its file in the app, or its web page outside it. */
+  const openCard = useCallback((nodeId: string) => {
+    const node = canvasData.nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+    if (node.type === "link") {
+      if (node.url) services.openWebPage(node.url);
+      return;
+    }
+    if (!node.file) return;
+    flush();
+    void services.openFile(node.file).then((opened) => {
+      if (!opened) setNotice(labels.card.openFailed);
+    });
+  }, [canvasData.nodes, services, flush, labels]);
+
   const handleNodeDoubleClick = useCallback((nodeId: string) => {
     const node = canvasData.nodes.find((n) => n.id === nodeId);
     if (!node) return;
 
     if (node.type === "text" || node.type === "group" || node.type === "sticky") {
       setEditingNodeId(nodeId);
-    } else if (node.type === "file" && node.file) {
-      flush();
-      services.openNote(node.file);
+    } else if (node.type === "file" || node.type === "link") {
+      openCard(nodeId);
     } else if (node.type === "image") {
       const cx = (-panX + viewportSize.w / 2) / zoom;
       const cy = (-panY + viewportSize.h / 2) / zoom;
       setImagePicker({ atX: cx, atY: cy, replacingNodeId: nodeId });
     }
-  }, [canvasData.nodes, services, flush, panX, panY, zoom, viewportSize]);
+  }, [canvasData.nodes, openCard, panX, panY, zoom, viewportSize]);
 
   const handleTextChange = useCallback((nodeId: string, text: string) => {
     updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, text } : n)) }));
@@ -898,6 +965,25 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     setSelectedNodeIds(new Set());
   }, []);
 
+  /** Double-click an edge to type its label. */
+  const handleEdgeDoubleClick = useCallback((edgeId: string) => {
+    setSelectedEdgeId(edgeId);
+    setSelectedNodeIds(new Set());
+    setEditingEdgeId(edgeId);
+  }, []);
+
+  const handleEdgeContextMenu = useCallback((edgeId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedEdgeId(edgeId);
+    setSelectedNodeIds(new Set());
+    setContextMenu({ x: e.clientX, y: e.clientY, nodeId: null, edgeId });
+  }, []);
+
+  const updateEdge = useCallback((edgeId: string, change: (edge: CanvasEdge) => CanvasEdge) => {
+    updateCanvas((prev) => ({ ...prev, edges: prev.edges.map((edge) => (edge.id === edgeId ? change(edge) : edge)) }));
+  }, [updateCanvas]);
+
   const handleResizePointerDown = useCallback((nodeId: string, corner: string, e: React.PointerEvent) => {
     e.preventDefault();
     const node = canvasData.nodes.find((n) => n.id === nodeId);
@@ -909,6 +995,8 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     e.preventDefault();
     e.stopPropagation();
     setSelectedNodeIds(new Set([nodeId]));
+    // The card is now what is selected, not an edge picked earlier.
+    setSelectedEdgeId(null);
     setContextMenu({ x: e.clientX, y: e.clientY, nodeId });
   }, []);
 
@@ -917,21 +1005,28 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     if (!(e.target as HTMLElement).closest(".canvas-node")) setContextMenu({ x: e.clientX, y: e.clientY, nodeId: null });
   }, []);
 
+  const deleteEdge = useCallback((edgeId: string) => {
+    updateCanvas((prev) => ({ ...prev, edges: prev.edges.filter((e) => e.id !== edgeId) }));
+    setSelectedEdgeId((selected) => (selected === edgeId ? null : selected));
+  }, [updateCanvas]);
+
+  /** Remove cards, and the edges that end on them. */
+  const deleteNodes = useCallback((ids: Set<string>) => {
+    updateCanvas((prev) => ({
+      ...prev,
+      nodes: prev.nodes.filter((n) => !ids.has(n.id)),
+      edges: prev.edges.filter((e) => !ids.has(e.fromNode) && !ids.has(e.toNode)),
+    }));
+    setSelectedNodeIds(new Set());
+  }, [updateCanvas]);
+
   const deleteSelected = useCallback(() => {
     if (selectedEdgeId) {
-      updateCanvas((prev) => ({ ...prev, edges: prev.edges.filter((e) => e.id !== selectedEdgeId) }));
-      setSelectedEdgeId(null);
+      deleteEdge(selectedEdgeId);
       return;
     }
-    if (selectedNodeIds.size > 0) {
-      updateCanvas((prev) => ({
-        ...prev,
-        nodes: prev.nodes.filter((n) => !selectedNodeIds.has(n.id)),
-        edges: prev.edges.filter((e) => !selectedNodeIds.has(e.fromNode) && !selectedNodeIds.has(e.toNode)),
-      }));
-      setSelectedNodeIds(new Set());
-    }
-  }, [selectedNodeIds, selectedEdgeId, updateCanvas]);
+    if (selectedNodeIds.size > 0) deleteNodes(selectedNodeIds);
+  }, [selectedNodeIds, selectedEdgeId, deleteEdge, deleteNodes]);
 
   const duplicateSelected = useCallback(() => {
     if (selectedNodeIds.size === 0) return;
@@ -950,59 +1045,101 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
         newEdges.push({ ...edge, id: generateId(), fromNode: idMap.get(edge.fromNode)!, toNode: idMap.get(edge.toNode)! });
       }
     }
-    updateCanvas((prev) => ({ nodes: [...prev.nodes, ...newNodes], edges: [...prev.edges, ...newEdges] }));
+    updateCanvas((prev) => ({ ...prev, nodes: [...prev.nodes, ...newNodes], edges: [...prev.edges, ...newEdges] }));
     setSelectedNodeIds(new Set(newNodes.map((n) => n.id)));
   }, [selectedNodeIds, canvasData, updateCanvas]);
 
-  const changeSelectedColor = useCallback((color: string) => {
-    if (contextMenu?.nodeId) {
-      // The menu offers colours by name; a JSON Canvas file numbers them ("red" is preset "1").
-      const preset = CANVAS_COLORS.find((c) => c.name === color)?.preset ?? color;
-      updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === contextMenu.nodeId ? { ...n, color: preset || undefined } : n)) }));
+  const changeSelectedColor = useCallback((color: string, keepOpen?: boolean) => {
+    if (contextMenu?.edgeId) {
+      updateEdge(contextMenu.edgeId, (edge) => ({ ...edge, color: color || undefined }));
+    } else if (contextMenu?.nodeId) {
+      const id = contextMenu.nodeId;
+      updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === id ? { ...n, color: color || undefined } : n)) }));
     }
-    setContextMenu(null);
-  }, [contextMenu, updateCanvas]);
+    // The colour chooser reports each colour tried; the menu waits for the last.
+    if (!keepOpen) setContextMenu(null);
+  }, [contextMenu, updateCanvas, updateEdge]);
 
+  const overlayOpen = showFilePicker || showFolderPicker || imagePicker !== null || addressPrompt !== null || headingMenu !== null;
+
+  // ─── Keyboard shortcuts ───
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (editingNodeId) return;
+    /**
+     * Whether a key press is the canvas's to act on: no card, label or dialog is being typed in, and the focus is on
+     * the canvas (or nowhere while the canvas is shown), not in a text field or another part of the app.
+     */
+    const canvasHasKeyboard = () => {
+      if (editingNodeId || editingEdgeId || overlayOpen) return false;
+      const focused = document.activeElement as HTMLElement | null;
+      if (!focused || focused === document.body) return (containerRef.current?.getClientRects().length ?? 0) > 0;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(focused.tagName) || focused.isContentEditable) return false;
+      return containerRef.current?.contains(focused) ?? false;
+    };
+
+    /**
+     * The canvas's own shortcuts, read on the way down and stopped there, so a key the canvas acts on is not also
+     * taken as one of the app's. A key the canvas does not act on reaches the app as before.
+     */
+    const handleShortcut = (e: KeyboardEvent) => {
+      if (!canvasHasKeyboard()) return;
+      const mod = e.metaKey || e.ctrlKey;
+      const modOnly = mod && !e.shiftKey && !e.altKey;
+      const bare = !mod && !e.shiftKey && !e.altKey;
+      const key = e.key.toLowerCase();
+      let acted = false;
 
       if (e.key === "Delete" || e.key === "Backspace") {
-        if (document.activeElement === document.body || document.activeElement === viewportRef.current) {
-          e.preventDefault();
+        e.preventDefault();
+        if (selectedNodeIds.size > 0 || selectedEdgeId) {
           deleteSelected();
+          acted = true;
         }
+      } else if (modOnly && key === "a") {
+        setSelectedNodeIds(new Set(canvasData.nodes.map((n) => n.id)));
+        acted = true;
+      } else if (modOnly && key === "d" && selectedNodeIds.size > 0) {
+        duplicateSelected();
+        acted = true;
+      } else if (bare && key === "v" && !isDrawing) {
+        setActiveTool("select");
+        acted = true;
+      } else if (bare && key === "d" && !isDrawing) {
+        // A key held down repeats, and would switch the tool on and straight off again.
+        if (!e.repeat) setActiveTool((tool) => (tool === "draw" ? "select" : "draw"));
+        acted = true;
       }
 
-      if (e.key === "Escape") {
-        if (selectedNodeIds.size > 0 || selectedEdgeId || editingNodeId || drawingEdge || isDrawing || contextMenu || activeTool !== "select") {
-          setSelectedNodeIds(new Set());
-          setSelectedEdgeId(null);
-          setEditingNodeId(null);
-          setContextMenu(null);
-          setDrawingEdge(null);
-          setActiveTool("select");
-          setIsDrawing(false);
-          setCurrentDrawPoints([]);
-          drawPointsRef.current = [];
-        }
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key === "a") {
-        if (document.activeElement === document.body || document.activeElement === viewportRef.current) {
-          e.preventDefault();
-          setSelectedNodeIds(new Set(canvasData.nodes.map((n) => n.id)));
-        }
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key === "d") {
-        if (selectedNodeIds.size > 0) { e.preventDefault(); duplicateSelected(); }
+      if (acted) {
+        e.preventDefault();
+        e.stopPropagation();
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [editingNodeId, deleteSelected, duplicateSelected, canvasData.nodes, selectedNodeIds, selectedEdgeId, drawingEdge, isDrawing, contextMenu, activeTool]);
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (editingNodeId || editingEdgeId) return;
+      // A dialog over the canvas has the keyboard: Escape closes it.
+      if (overlayOpen) return;
+      if (selectedNodeIds.size > 0 || selectedEdgeId || drawingEdge || isDrawing || contextMenu || activeTool !== "select") {
+        setSelectedNodeIds(new Set());
+        setSelectedEdgeId(null);
+        setEditingNodeId(null);
+        setContextMenu(null);
+        setDrawingEdge(null);
+        setActiveTool("select");
+        setIsDrawing(false);
+        setCurrentDrawPoints([]);
+        drawPointsRef.current = [];
+      }
+    };
+
+    document.addEventListener("keydown", handleShortcut, true);
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("keydown", handleShortcut, true);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [editingNodeId, editingEdgeId, overlayOpen, deleteSelected, duplicateSelected, canvasData.nodes, selectedNodeIds, selectedEdgeId, drawingEdge, isDrawing, contextMenu, activeTool]);
 
   const addTextNode = useCallback((atX?: number, atY?: number) => {
     const cx = atX ?? (-panX + viewportSize.w / 2) / zoom;
@@ -1055,11 +1192,50 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
   const handleFilePickerSelect = useCallback((selectedNoteId: string) => {
     const cx = (-panX + viewportSize.w / 2) / zoom;
     const cy = (-panY + viewportSize.h / 2) / zoom;
-    const node = createFileNode(cx - 130, cy - 60, selectedNoteId);
+    const card = createFileNode(0, 0, selectedNoteId);
+    const node = { ...card, x: cx - card.width / 2, y: cy - card.height / 2 };
     updateCanvas((prev) => ({ ...prev, nodes: [...prev.nodes, node] }));
     setSelectedNodeIds(new Set([node.id]));
     setShowFilePicker(false);
   }, [panX, panY, zoom, viewportSize, updateCanvas]);
+
+  /** Add a web page card, in the middle of the view unless a place is given. */
+  const addLinkNode = useCallback((url: string, at?: { x: number; y: number }) => {
+    const cx = at?.x ?? (-panX + viewportSize.w / 2) / zoom;
+    const cy = at?.y ?? (-panY + viewportSize.h / 2) / zoom;
+    const card = createLinkNode(0, 0, url);
+    const node = { ...card, x: cx - card.width / 2, y: cy - card.height / 2 };
+    updateCanvas((prev) => ({ ...prev, nodes: [...prev.nodes, node] }));
+    setSelectedNodeIds(new Set([node.id]));
+    setSelectedEdgeId(null);
+  }, [panX, panY, zoom, viewportSize, updateCanvas]);
+
+  /** The address typed into the prompt: a new card, or a new address for the card it was opened from. */
+  const handleAddressSubmit = useCallback((url: string) => {
+    if (!addressPrompt) return;
+    const { nodeId, at } = addressPrompt;
+    if (nodeId) {
+      updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, url } : n)) }));
+    } else {
+      addLinkNode(url, at);
+    }
+    setAddressPrompt(null);
+  }, [addressPrompt, addLinkNode, updateCanvas]);
+
+  /** Show the whole note on a card, or only what is under one of its headings. */
+  const handleHeadingPick = useCallback((heading: string | null) => {
+    if (!headingMenu) return;
+    const { nodeId } = headingMenu;
+    const subpath = heading === null ? undefined : headingSubpath(heading);
+    updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, subpath } : n)) }));
+    setHeadingMenu(null);
+  }, [headingMenu, updateCanvas]);
+
+  const handleHeadingMenu = useCallback((nodeId: string, at: { x: number; y: number }, headings: string[]) => {
+    setContextMenu(null);
+    // A second press on the same card's button closes the list again.
+    setHeadingMenu((open) => (open?.nodeId === nodeId ? null : { nodeId, x: at.x, y: at.y, headings }));
+  }, []);
 
   const addGroupNode = useCallback(() => {
     const cx = (-panX + viewportSize.w / 2) / zoom;
@@ -1067,7 +1243,7 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     const node = createGroupNode(cx - 200, cy - 150, 400, 300, labels.group);
     updateCanvas((prev) => ({ ...prev, nodes: [...prev.nodes, node] }));
     setSelectedNodeIds(new Set([node.id]));
-  }, [panX, panY, zoom, viewportSize, updateCanvas]);
+  }, [panX, panY, zoom, viewportSize, updateCanvas, labels.group]);
 
   const zoomIn = useCallback(() => {
     const newZoom = Math.min(MAX_ZOOM, zoom + ZOOM_STEP);
@@ -1089,13 +1265,11 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
 
   const resetZoom = useCallback(() => { setZoom(1); setPanX(0); setPanY(0); }, []);
 
-  const zoomToFit = useCallback(() => {
-    if (canvasData.nodes.length === 0) { resetZoom(); return; }
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const n of canvasData.nodes) {
-      minX = Math.min(minX, n.x); minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + n.width); maxY = Math.max(maxY, n.y + n.height);
-    }
+  /** Zoom and pan so that all of the given cards are in view. */
+  const fitNodes = useCallback((nodes: CanvasNode[]) => {
+    const bounds = canvasBounds(nodes);
+    if (!bounds) { resetZoom(); return; }
+    const { minX, minY, maxX, maxY } = bounds;
     const pad = 80;
     const worldW = maxX - minX + pad * 2;
     const worldH = maxY - minY + pad * 2;
@@ -1105,11 +1279,59 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     setZoom(fitZoom);
     setPanX(fitPanX);
     setPanY(fitPanY);
-  }, [canvasData.nodes, viewportSize, resetZoom]);
+  }, [viewportSize, resetZoom]);
 
+  const zoomToFit = useCallback(() => fitNodes(canvasData.nodes), [fitNodes, canvasData.nodes]);
+
+  /** Add a card for each note in a folder, beside what is already on the canvas. */
+  const handleFolderSelect = useCallback((folder: string, files: string[]) => {
+    setShowFolderPicker(false);
+    const notes = notesInFolder(files, folder);
+    const centre = { x: (-panX + viewportSize.w / 2) / zoom, y: (-panY + viewportSize.h / 2) / zoom };
+    const { added, skipped } = cardsForFiles(canvasData.nodes, notes, centre);
+    setNotice(folderNotice(labels.notice, notes.length, added.length, skipped));
+    if (added.length === 0) return;
+    updateCanvas((prev) => ({ ...prev, nodes: [...prev.nodes, ...added] }));
+    setSelectedNodeIds(new Set(added.map((n) => n.id)));
+    setSelectedEdgeId(null);
+    // Bring the new cards into view, along with the rest.
+    fitNodes([...canvasData.nodes, ...added]);
+  }, [panX, panY, zoom, viewportSize, canvasData.nodes, updateCanvas, fitNodes, labels]);
+
+  // ─── Paste a web address to make a card of it ───
   useEffect(() => {
-    if (didFitRef.current || !loadedRef.current || !measuredRef.current) return;
+    const handlePaste = (e: ClipboardEvent) => {
+      if (editingNodeId || editingEdgeId || overlayOpen) return;
+      // Text pasted into a field anywhere in the app is that field's.
+      const focused = document.activeElement as HTMLElement | null;
+      if (focused && (focused.tagName === "INPUT" || focused.tagName === "TEXTAREA" || focused.isContentEditable)) return;
+      if (focused && focused !== document.body && !containerRef.current?.contains(focused)) return;
+      // Nothing has the focus: the canvas takes the paste only while it is shown (not in a hidden tab).
+      if ((!focused || focused === document.body) && (containerRef.current?.getClientRects().length ?? 0) === 0) return;
+      const url = pastedWebUrl(e.clipboardData?.getData("text/plain") ?? "");
+      if (!url) return;
+      e.preventDefault();
+      const pointer = lastPointerRef.current;
+      addLinkNode(url, pointer ? screenToWorld(pointer.x, pointer.y) : undefined);
+    };
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [editingNodeId, editingEdgeId, overlayOpen, addLinkNode, screenToWorld]);
+
+  // ─── Clear a notice after a few seconds ───
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  // On first open, frame the whole canvas once the viewport has been measured for real.
+  useEffect(() => {
+    const measured = measuredRef.current;
+    if (didFitRef.current || !measured) return;
     if (viewportSize.w <= 0 || viewportSize.h <= 0) return;
+    // This can run late, for a render made before the size had arrived: fit only for the measured size.
+    if (viewportSize.w !== measured.w || viewportSize.h !== measured.h) return;
     didFitRef.current = true;
     zoomToFit();
   }, [canvasData, viewportSize, zoomToFit]);
@@ -1118,7 +1340,7 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     if (!drawingEdge) return null;
     const fromNode = canvasData.nodes.find((n) => n.id === drawingEdge.fromNode);
     if (!fromNode) return null;
-    const fromPt = getAnchorPoint(fromNode, drawingEdge.fromSide as "top" | "bottom" | "left" | "right");
+    const fromPt = getAnchorPoint(fromNode, drawingEdge.fromSide as CanvasSide);
     return <line x1={fromPt.x} y1={fromPt.y} x2={drawingEdge.mouseX} y2={drawingEdge.mouseY} className="canvas-edge-drawing" />;
   }, [drawingEdge, canvasData.nodes]);
 
@@ -1129,21 +1351,30 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     return [...groups, ...others, ...drawings];
   }, [canvasData.nodes]);
 
-  const selectedNodeColor = useMemo(() => {
-    if (contextMenu?.nodeId) {
-      const node = canvasData.nodes.find((n) => n.id === contextMenu.nodeId);
-      return node?.color || "";
+  const menuTarget = useMemo<MenuTarget | null>(() => {
+    if (!contextMenu) return null;
+    if (contextMenu.edgeId) {
+      const edge = canvasData.edges.find((e) => e.id === contextMenu.edgeId);
+      return edge ? { kind: "edge", edge } : null;
     }
-    return "";
-  }, [contextMenu, canvasData.nodes]);
+    if (contextMenu.nodeId) {
+      const node = canvasData.nodes.find((n) => n.id === contextMenu.nodeId);
+      return node ? { kind: "node", node } : null;
+    }
+    return { kind: "canvas" };
+  }, [contextMenu, canvasData]);
 
-  const selectedNodeType = useMemo(() => {
-    if (contextMenu?.nodeId) {
-      const node = canvasData.nodes.find((n) => n.id === contextMenu.nodeId);
-      return node?.type || "";
-    }
-    return "";
-  }, [contextMenu, canvasData.nodes]);
+  // The edge whose label is being typed, and where on the canvas its label sits.
+  const labelEditor = useMemo(() => {
+    const edge = canvasData.edges.find((e) => e.id === editingEdgeId);
+    const from = edge && canvasData.nodes.find((n) => n.id === edge.fromNode);
+    const to = edge && canvasData.nodes.find((n) => n.id === edge.toNode);
+    if (!edge || !from || !to) return null;
+    const sides = edgeSides(edge, from, to);
+    return { edge, at: edgeGeometry(from, to, sides.from, sides.to).middle };
+  }, [editingEdgeId, canvasData]);
+
+  const headingMenuNode = headingMenu ? canvasData.nodes.find((n) => n.id === headingMenu.nodeId) : undefined;
 
   const bgPosX = panX % (24 * zoom);
   const bgPosY = panY % (24 * zoom);
@@ -1158,9 +1389,9 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
         style={{ backgroundPosition: `${bgPosX}px ${bgPosY}px`, backgroundSize: `${bgSize}px ${bgSize}px` }} tabIndex={0}>
         <div className="canvas-transform" style={{ transform: `translate(${panX}px, ${panY}px) scale(${zoom})` }}>
           <svg className="canvas-edges-svg">
-            <EdgeMarkerDefs />
             {canvasData.edges.map((edge) => (
-              <EdgeLine key={edge.id} edge={edge} nodes={canvasData.nodes} selected={selectedEdgeId === edge.id} onClick={handleEdgeClick} />
+              <EdgeLine key={edge.id} edge={edge} nodes={canvasData.nodes} selected={selectedEdgeId === edge.id} hideLabel={editingEdgeId === edge.id}
+                onClick={handleEdgeClick} onDoubleClick={handleEdgeDoubleClick} onContextMenu={handleEdgeContextMenu} />
             ))}
             {drawingEdgeSvg}
           </svg>
@@ -1168,23 +1399,27 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
           {sortedNodes.map((node) => {
             const isSelected = selectedNodeIds.has(node.id);
             if (node.type === "text") {
-              return <TextNodeView key={node.id} node={node} selected={isSelected} editing={editingNodeId === node.id}
+              return <TextNodeView key={node.id} node={node} selected={isSelected} editing={editingNodeId === node.id} placeholder={labels.doubleClickToEdit}
                 onPointerDown={handleNodePointerDown} onDoubleClick={handleNodeDoubleClick} onTextChange={handleTextChange}
                 onTextBlur={handleEditBlur} onAnchorPointerDown={handleAnchorPointerDown} onResizePointerDown={handleResizePointerDown} onContextMenu={handleNodeContextMenu} />;
             }
             if (node.type === "file") {
-              return <FileNodeView key={node.id} node={node} selected={isSelected} preview={node.file ? filePreviews[node.file] || "" : ""}
-                noteName={node.file ? noteNames[node.file] || "" : ""}
+              return <FileCard key={node.id} node={node} selected={isSelected} services={services} labels={labels} onOpen={openCard} onHeadingMenu={handleHeadingMenu}
+                onPointerDown={handleNodePointerDown} onDoubleClick={handleNodeDoubleClick}
+                onAnchorPointerDown={handleAnchorPointerDown} onResizePointerDown={handleResizePointerDown} onContextMenu={handleNodeContextMenu} />;
+            }
+            if (node.type === "link") {
+              return <LinkCard key={node.id} node={node} selected={isSelected} labels={labels} onOpen={() => openCard(node.id)}
                 onPointerDown={handleNodePointerDown} onDoubleClick={handleNodeDoubleClick}
                 onAnchorPointerDown={handleAnchorPointerDown} onResizePointerDown={handleResizePointerDown} onContextMenu={handleNodeContextMenu} />;
             }
             if (node.type === "group") {
-              return <GroupNodeView key={node.id} node={node} selected={isSelected} editingLabel={editingNodeId === node.id} defaultLabel={labels.group}
+              return <GroupNodeView key={node.id} node={node} services={services} selected={isSelected} editingLabel={editingNodeId === node.id} defaultLabel={labels.group}
                 onPointerDown={handleNodePointerDown} onDoubleClick={handleNodeDoubleClick} onLabelChange={handleLabelChange}
                 onLabelBlur={handleEditBlur} onResizePointerDown={handleResizePointerDown} onContextMenu={handleNodeContextMenu} />;
             }
             if (node.type === "sticky") {
-              return <StickyNoteView key={node.id} node={node} selected={isSelected} editing={editingNodeId === node.id}
+              return <StickyNoteView key={node.id} node={node} selected={isSelected} editing={editingNodeId === node.id} placeholder={labels.doubleClickToEdit}
                 onPointerDown={handleNodePointerDown} onDoubleClick={handleNodeDoubleClick} onTextChange={handleTextChange}
                 onTextBlur={handleEditBlur} onAnchorPointerDown={handleAnchorPointerDown} onResizePointerDown={handleResizePointerDown} onContextMenu={handleNodeContextMenu} />;
             }
@@ -1196,8 +1431,30 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
             if (node.type === "drawing") {
               return <DrawingNodeView key={node.id} node={node} selected={isSelected} onPointerDown={handleNodePointerDown} onContextMenu={handleNodeContextMenu} />;
             }
+            if (node.type === "unknown") {
+              return <UnknownNodeView key={node.id} node={node} selected={isSelected} labels={labels} onPointerDown={handleNodePointerDown}
+                onAnchorPointerDown={handleAnchorPointerDown} onResizePointerDown={handleResizePointerDown} onContextMenu={handleNodeContextMenu} />;
+            }
             return null;
           })}
+
+          {/* The box an edge's label is typed in, where the label sits */}
+          {labelEditor && (
+            <input className="canvas-edge-label-input" style={{ left: labelEditor.at.x, top: labelEditor.at.y }} autoFocus
+              value={labelEditor.edge.label || ""} placeholder={labels.edgeLabel}
+              onChange={(e) => {
+                const label = e.target.value || undefined;
+                updateEdge(labelEditor.edge.id, (edge) => ({ ...edge, label }));
+              }}
+              onBlur={() => setEditingEdgeId(null)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === "Escape") {
+                  e.stopPropagation();
+                  setEditingEdgeId(null);
+                }
+              }}
+              onPointerDown={(e) => e.stopPropagation()} />
+          )}
 
           {isDrawing && currentDrawPoints.length >= 2 && (
             <svg className="canvas-drawing-live-svg">
@@ -1223,6 +1480,12 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
         </button>
         <button className="canvas-toolbar-btn" onClick={() => setShowFilePicker(true)} title={labels.addFile}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4 1h5l4 4v9a1 1 0 01-1 1H4a1 1 0 01-1-1V2a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.3" /><path d="M9 1v4h4" stroke="currentColor" strokeWidth="1.3" /></svg>
+        </button>
+        <button className="canvas-toolbar-btn" onClick={() => setAddressPrompt({ nodeId: null })} title={labels.addWebPage}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.3" /><path d="M1.8 8h12.4M8 1.8c2 2.2 2 10.2 0 12.4M8 1.8c-2 2.2-2 10.2 0 12.4" stroke="currentColor" strokeWidth="1.3" /></svg>
+        </button>
+        <button className="canvas-toolbar-btn" onClick={() => setShowFolderPicker(true)} title={labels.addFolder}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M1.5 4a1 1 0 011-1h3l1.5 1.5h6.5a1 1 0 011 1V12a1 1 0 01-1 1h-11a1 1 0 01-1-1V4z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><path d="M8 7v3.5M6.25 8.75h3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
         </button>
         <button className="canvas-toolbar-btn" onClick={addGroupNode} title={labels.addGroup}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" strokeWidth="1.3" strokeDasharray="3 2" /></svg>
@@ -1260,18 +1523,65 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
 
       <Minimap nodes={canvasData.nodes} panX={panX} panY={panY} zoom={zoom} viewportWidth={viewportSize.w} viewportHeight={viewportSize.h} />
 
-      {contextMenu && (
-        <CanvasContextMenu x={contextMenu.x} y={contextMenu.y} nodeId={contextMenu.nodeId} nodeType={selectedNodeType} nodeColor={selectedNodeColor}
-          onDelete={() => { deleteSelected(); setContextMenu(null); }} onColorChange={changeSelectedColor} onStickyColorChange={handleStickyColorChange}
-          onDuplicate={() => { duplicateSelected(); setContextMenu(null); }}
-          onAddTextNode={() => { const world = screenToWorld(contextMenu.x, contextMenu.y); addTextNode(world.x, world.y); setContextMenu(null); }}
-          onAddStickyNote={() => { const world = screenToWorld(contextMenu.x, contextMenu.y); addStickyNode(world.x, world.y); setContextMenu(null); }}
-          onAddImage={() => { const world = screenToWorld(contextMenu.x, contextMenu.y); addImageNode(world.x, world.y); setContextMenu(null); }}
-          onClose={() => setContextMenu(null)} labels={labels.menu} />
+      {contextMenu && menuTarget && (
+        <CanvasContextMenu x={contextMenu.x} y={contextMenu.y} target={menuTarget} labels={labels}
+          actions={{
+            onDelete: () => {
+              // What the menu was opened on, whatever else is selected.
+              if (contextMenu.edgeId) deleteEdge(contextMenu.edgeId);
+              else if (contextMenu.nodeId) deleteNodes(new Set([contextMenu.nodeId]));
+              setContextMenu(null);
+            },
+            onColorChange: changeSelectedColor,
+            onStickyColorChange: handleStickyColorChange,
+            onDuplicate: () => { duplicateSelected(); setContextMenu(null); },
+            onAddTextNode: () => { const world = screenToWorld(contextMenu.x, contextMenu.y); addTextNode(world.x, world.y); setContextMenu(null); },
+            onAddStickyNote: () => { const world = screenToWorld(contextMenu.x, contextMenu.y); addStickyNode(world.x, world.y); setContextMenu(null); },
+            onAddImage: () => { const world = screenToWorld(contextMenu.x, contextMenu.y); addImageNode(world.x, world.y); setContextMenu(null); },
+            onAddWebPage: () => { setAddressPrompt({ nodeId: null, at: screenToWorld(contextMenu.x, contextMenu.y) }); setContextMenu(null); },
+            onAddFolder: () => { setShowFolderPicker(true); setContextMenu(null); },
+            onOpen: () => { if (contextMenu.nodeId) openCard(contextMenu.nodeId); setContextMenu(null); },
+            onCopyAddress: () => {
+              const url = menuTarget.kind === "node" ? menuTarget.node.url : undefined;
+              if (url) navigator.clipboard?.writeText(url).catch(() => {});
+              setContextMenu(null);
+            },
+            onChangeAddress: () => { setAddressPrompt({ nodeId: contextMenu.nodeId }); setContextMenu(null); },
+            onShowWholeNote: () => {
+              const { nodeId } = contextMenu;
+              updateCanvas((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, subpath: undefined } : n)) }));
+              setContextMenu(null);
+            },
+            onEditLabel: () => { if (contextMenu.edgeId) setEditingEdgeId(contextMenu.edgeId); setContextMenu(null); },
+            onRemoveLabel: () => { if (contextMenu.edgeId) updateEdge(contextMenu.edgeId, (edge) => ({ ...edge, label: undefined })); setContextMenu(null); },
+            onEdgeEnds: (from, to) => {
+              if (contextMenu.edgeId) updateEdge(contextMenu.edgeId, (edge) => ({ ...edge, ...edgeEndFields(from, to) }));
+              setContextMenu(null);
+            },
+            onClose: () => setContextMenu(null),
+          }} />
+      )}
+
+      {headingMenu && (
+        <HeadingMenu x={headingMenu.x} y={headingMenu.y} headings={headingMenu.headings} current={headingMenuNode?.subpath} labels={labels}
+          onPick={handleHeadingPick} onClose={() => setHeadingMenu(null)} />
       )}
 
       {showFilePicker && <FilePicker notes={filePickerNotes} labels={labels} onSelect={handleFilePickerSelect} onClose={() => setShowFilePicker(false)} />}
+      {showFolderPicker && <FolderPicker services={services} labels={labels} onSelect={handleFolderSelect} onClose={() => setShowFolderPicker(false)} />}
       {imagePicker && <ImagePicker services={services} labels={labels} onSelect={handleImagePickerSelect} onClose={() => setImagePicker(null)} />}
+      {addressPrompt && (
+        <AddressPrompt
+          title={addressPrompt.nodeId ? labels.prompt.changeTitle : labels.prompt.addTitle}
+          action={addressPrompt.nodeId ? labels.prompt.change : labels.prompt.add}
+          initial={canvasData.nodes.find((n) => n.id === addressPrompt.nodeId)?.url ?? ""}
+          labels={labels}
+          onSubmit={handleAddressSubmit}
+          onClose={() => setAddressPrompt(null)}
+        />
+      )}
+
+      {notice && <div className="canvas-notice" role="status">{notice}</div>}
     </div>
   );
 }
