@@ -2,6 +2,7 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MemoryVaultAdapter } from "@noteriv/core/memory-vault-adapter";
+import type { VaultAdapter } from "@noteriv/core/vault-adapter";
 import { BacklinksPanel, BookmarksPanel, CommandPalette, OutgoingLinksPanel, QuickOpen, TagPane } from "../src/panels";
 
 // Panels are rendered for real (react-dom + jsdom) against the in-memory vault, so what is asserted is what a user
@@ -224,6 +225,26 @@ describe("panels over a VaultAdapter", () => {
     expect(text(section.querySelector(".bl-section .bl-count"))).toBe("3");
     await act(async () => section.querySelector<HTMLElement>(".bl-link-btn")!.click());
     expect(edits).toEqual(["the [[proj/Plan|roadmap]], then Plan B, then plan"]);
+  });
+
+  it("BacklinksPanel takes the note's aliases from the front matter heads, without reading the note", async () => {
+    const adapter = new MemoryVaultAdapter({
+      "proj/Plan.md": "---\naliases:\n  - Roadmap\n---\nbody",
+      "C.md": "the roadmap",
+    });
+    const read: string[] = [];
+    const readNote = adapter.readNote.bind(adapter);
+    adapter.readNote = async (id: string) => {
+      read.push(id);
+      return readNote(id);
+    };
+    (adapter as VaultAdapter).frontmatterHeads = async () => [
+      { ref: (await adapter.listNotes()).find((n) => n.id === "proj/Plan.md")!, head: "---\naliases:\n  - Roadmap\n---" },
+    ];
+    const el = await render(createElement(BacklinksPanel, { adapter, noteId: "proj/Plan.md", onNoteOpen: vi.fn(), onClose: vi.fn() }));
+    expect(text(el.querySelector(".bl-unlinked .bl-section .bl-count"))).toBe("1");
+    // The page restores its tabs without a request per note (an e2e test checks it), so the panel must not read this one.
+    expect(read).not.toContain("proj/Plan.md");
   });
 
   it("BacklinksPanel lists linking notes by name and their lines in order", async () => {

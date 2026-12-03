@@ -74,11 +74,20 @@ async function loadUnlinked(adapter: VaultAdapter, noteId: string): Promise<{ se
   const paths = notes.map((n) => n.path);
   if (!self) return { self, paths, groups: [] };
   const name = self.name.replace(/\.md$/i, "");
-  const names = [name, ...aliasesOf(await adapter.readNote(noteId), name)];
+  // Its aliases come from the front matter heads when the adapter can list them (one request, and none per note);
+  // otherwise from reading the note.
+  let selfText: string | null;
+  if (adapter.frontmatterHeads) {
+    const heads = await adapter.frontmatterHeads().catch(() => null);
+    selfText = heads ? (heads.find((h) => h.ref.id === noteId)?.head ?? null) : await adapter.readNote(noteId);
+  } else {
+    selfText = await adapter.readNote(noteId);
+  }
+  const names = [name, ...aliasesOf(selfText, name)];
   // A failed search (no network…) fails the whole list; only an answer the adapter says is incomplete (null) means
   // reading every note.
   const found = adapter.notesContaining ? await adapter.notesContaining(names) : null;
-  const candidates = found ?? (await mapLimited(notes, 8, async (ref) => ({ ref, content: await adapter.readNote(ref.id) })));
+  const candidates = found ?? (await mapLimited(notes.filter((n) => n.id !== noteId), 8, async (ref) => ({ ref, content: await adapter.readNote(ref.id) })));
   const groups: MentionGroup[] = [];
   for (const { ref, content } of candidates) {
     if (ref.id === noteId || !content) continue;
