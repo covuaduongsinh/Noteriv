@@ -16,6 +16,7 @@ export * from "./calendar-utils";
 export * from "./drawing-utils";
 export * from "./canvas-utils";
 export * from "./bookmark-utils";
+export * from "./bookmark-store";
 export * from "./markdown-code-block-registry";
 export * from "./markdown-to-html";
 export * from "./publish";

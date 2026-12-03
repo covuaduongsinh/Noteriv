@@ -7,6 +7,7 @@ import type { EditorView } from "@codemirror/view";
 import SplitPane from "@/components/SplitPane";
 import {
   QuickOpen,
+  aliasesFromHeads,
   BacklinksPanel,
   OutgoingLinksPanel,
   OutlinePanel,
@@ -42,7 +43,16 @@ import { createWebVaultAdapter } from "@/lib/webVaultAdapter";
 import { setImageLightboxHandler } from "@noteriv/ui/markdown/renderers/images";
 import { setPostProcessorRunner } from "@noteriv/ui/markdown/vault-hooks";
 import { CloseIcon } from "@/components/icons";
-import { toggleBookmark, isBookmarked } from "@noteriv/core/bookmark-utils";
+import {
+  EMPTY_BOOKMARKS,
+  bookmarkKey,
+  bookmarkSettings,
+  bookmarksFromSettings,
+  hasBookmark,
+  toggleBookmarkItem,
+  type Bookmark,
+  type BookmarkStore,
+} from "@noteriv/core/bookmark-store";
 import { usePluginHost } from "@/lib/plugin-sandbox/usePluginHost";
 import { webCorePluginConfig } from "@/lib/core-plugins";
 import {
@@ -178,6 +188,8 @@ export default function VaultPage() {
   /** Property types for the vault (one per property name), kept in the vault settings. */
   const propertyTypes = usePropertyTypes(useMemo(() => settingsPropertyTypesStore(vaultAdapter), [vaultAdapter]));
   const listNotes = useCallback(() => vaultAdapter.listNotes(), [vaultAdapter]);
+  // Quick open finds a note by its aliases too, from the front matter heads (one request when it opens).
+  const loadQuickOpenAliases = useMemo(() => aliasesFromHeads(vaultAdapter), [vaultAdapter]);
 
   const [vault, setVault] = useState<ApiVault | null>(null);
   const [allVaults, setAllVaults] = useState<ApiVault[]>([]);
@@ -305,15 +317,12 @@ export default function VaultPage() {
   /** Files dropped on the file sidebar, handed to the import dialog. */
   const [importFiles, setImportFiles] = useState<File[] | undefined>(undefined);
   const [bookmarksVisible, setBookmarksVisible] = useState(false);
-  const [bookmarks, setBookmarks] = useState<string[]>([]);
-  const bookmarkedNotes = useMemo(
-    () =>
-      bookmarks
-        .map((id) => index?.notes.find((n) => n.id === id))
-        .filter((n): n is NonNullable<typeof n> => !!n)
-        .map((n) => ({ id: n.id, name: n.name, path: n.path })),
-    [bookmarks, index]
-  );
+  // Bookmarks are kept by note id (which survives a rename or move); the panel names them by the note's path.
+  const [bookmarks, setBookmarks] = useState<BookmarkStore>(EMPTY_BOOKMARKS);
+  const bookmarkPathOf = useMemo(() => {
+    const paths = new Map((index?.notes ?? []).map((n) => [n.id, n.path] as const));
+    return (id: string) => paths.get(id) ?? null;
+  }, [index]);
   const [showAttachments, setShowAttachments] = useState(false);
   /** An attachment shown by a core plugin's viewer (the PDF viewer), over the page. */
   const [attachmentView, setAttachmentView] = useState<{ target: string; name: string } | null>(null);
@@ -1032,7 +1041,9 @@ export default function VaultPage() {
       .then(async (v) => {
         setVault(v);
 
-        setBookmarks((v.settings.bookmarks as string[] | undefined) ?? []);
+        // `bookmarkStore` holds groups and every kind; `bookmarks`, the older plain list of notes, is still written
+        // for clients that only know it, and says which notes are bookmarked when they changed it since.
+        setBookmarks(bookmarksFromSettings(v.settings.bookmarkStore, v.settings.bookmarks));
 
         const themeId = (v.settings.themeId as string | undefined) ?? getDefaultTheme().id;
         setCurrentThemeId(themeId);
@@ -1497,11 +1508,24 @@ export default function VaultPage() {
     await webApi.vaults.update(vaultId, { settings: { ...v.settings, themeId } });
   }
 
-  async function handleToggleBookmark(noteId: string) {
-    const next = toggleBookmark(bookmarks, noteId);
+  async function saveBookmarks(next: BookmarkStore) {
     setBookmarks(next);
     const v = await webApi.vaults.get(vaultId);
-    await webApi.vaults.update(vaultId, { settings: { ...v.settings, bookmarks: next } });
+    await webApi.vaults.update(vaultId, { settings: { ...v.settings, ...bookmarkSettings(next) } });
+  }
+
+  function handleToggleBookmark(noteId: string) {
+    void saveBookmarks(toggleBookmarkItem(bookmarks, "file", noteId));
+  }
+
+  /** A note bookmark opens the note; a heading one, the note at that heading. Folders and searches are not kept here. */
+  function openBookmark(bookmark: Bookmark) {
+    const noteId = bookmarkKey(bookmark);
+    if (!noteId) return;
+    if (bookmark.kind === "heading" && bookmark.target.length > noteId.length + 1) {
+      pendingJumpRef.current = { noteId, anchor: { heading: bookmark.target.slice(noteId.length + 1), block: null } };
+    }
+    if (bookmark.kind === "file" || bookmark.kind === "heading") void openNote(noteId);
   }
 
   function handleWikilinkHover(target: string, x: number, y: number) {
@@ -1998,7 +2022,7 @@ export default function VaultPage() {
                 backlinksVisible={backlinksVisible}
                 collabVisible={collabVisible}
                 collabPeerCount={collabPeers.length}
-                bookmarked={isBookmarked(bookmarks, activeTab.noteId)}
+                bookmarked={hasBookmark(bookmarks, "file", activeTab.noteId)}
                 onToggleBacklinks={() => setBacklinksVisible((v) => !v)}
                 onToggleCollab={() => setCollabVisible((v) => !v)}
                 onExportPDF={handleExportPDF}
@@ -2075,10 +2099,11 @@ export default function VaultPage() {
                 {bookmarksVisible && (
                   <div className="web-side-panel w-64 border-l border-[var(--border)] overflow-y-auto">
                     <BookmarksPanel
-                      notes={bookmarkedNotes}
-                      currentNoteId={activeTabId}
-                      onNoteSelect={openNote}
-                      onBookmarkRemove={handleToggleBookmark}
+                      store={bookmarks}
+                      pathOf={bookmarkPathOf}
+                      currentTarget={activeTabId}
+                      onOpen={openBookmark}
+                      onChange={(next) => void saveBookmarks(next)}
                       onClose={() => setBookmarksVisible(false)}
                       labels={{ hint: t("web.bookmarks.hint") }}
                     />
@@ -2089,7 +2114,11 @@ export default function VaultPage() {
                     <BacklinksPanel
                       adapter={vaultAdapter}
                       noteId={activeTab.noteId}
-                      onNoteOpen={openNote}
+                      onNoteOpen={(noteId, line) => {
+                        // Jumps once that note's editor is ready, like a search result.
+                        if (line !== undefined) pendingJumpRef.current = { noteId, line };
+                        void openNote(noteId);
+                      }}
                       onClose={() => setBacklinksVisible(false)}
                       editNote={editNoteInTabs}
                     />
@@ -2211,6 +2240,7 @@ export default function VaultPage() {
       {quickOpenVisible && (
         <QuickOpen
           load={listNotes}
+          loadAliases={loadQuickOpenAliases}
           onSelect={(noteId) => openNote(noteId)}
           onClose={() => setQuickOpenVisible(false)}
         />

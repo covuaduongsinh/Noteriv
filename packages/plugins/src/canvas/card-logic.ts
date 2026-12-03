@@ -69,9 +69,30 @@ const MIME: Record<string, string> = {
   pdf: "application/pdf",
 };
 
+/** A web attachment as a card keeps it (`VaultFile.path`): its download URL, then `#` and the file's name. */
+const ATTACHMENT_REF = /^(?:https?:\/\/|\/)[^#]*\/download#([^/]+)$/;
+
+/** The name of a card's file: the last part of its path, or the name a web attachment's reference carries. */
+export function cardFileName(file: string): string {
+  const named = ATTACHMENT_REF.exec(file)?.[1];
+  if (named) {
+    try {
+      return decodeURIComponent(named);
+    } catch {
+      return named;
+    }
+  }
+  return file.split(/[\\/]/).pop() || file;
+}
+
+/** Whether a card's file is a web attachment (shown by its name; it has no path in the vault to show). */
+export function isAttachmentRef(file: string): boolean {
+  return ATTACHMENT_REF.test(file);
+}
+
 /** The media type of a file, by its extension. */
 export function mimeFor(file: string): string {
-  const extension = file.split(/[?#]/)[0].split(".").pop()?.toLowerCase() || "";
+  const extension = cardFileName(file).split(/[?#]/)[0].split(".").pop()?.toLowerCase() || "";
   return MIME[extension] || "application/octet-stream";
 }
 

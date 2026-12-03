@@ -80,3 +80,26 @@ Không đổi: `mcpName`/`mcp/server.json`/`glama.json` còn `thejacedev` vì fo
 6. `docs/views/bases.md` (>1000 dòng) mới sửa phần đầu, chưa đối chiếu từng mục với code.
 7. Lỗi chi tiết từng file của WebDAV/Git sync trên phone vẫn tiếng Anh.
 8. Chưa kiểm bằng mắt: render Canvas/Graph trên app thật, mở link trong thẻ Canvas, thử WebDAV trên điện thoại thật.
+
+## Đợt xử lý thứ ba (2026-12-03, nhánh `covuaduongsinh/k-followups-2`)
+
+Đã làm:
+- Desktop (`sync_webdav.rs`, `sync_folder.rs`) đặt tên bản xung đột theo dạng chung `Note (conflict 2026-11-21 1430).md` (UTC, thêm số khi trùng), giống core và phone.
+- Plugin API `1.0.0-draft.12` (tất cả không bắt buộc, ghi ở `docs/plugin-api/v1.md` mục 12): `vault.listFiles`, `vault.onChange`, `vault.excludedPatterns`, `openFile(path, { page })`. Canvas thêm được ảnh/PDF/âm thanh/video qua bộ chọn tệp, thẻ note tự cập nhật; Graph bỏ note bị loại trừ; PDF viewer cuộn tới trang được yêu cầu.
+- Bookmark: nhóm và nhiều loại (note, thư mục, tìm kiếm, heading); logic ở `packages/core/src/bookmark-store.ts`, đọc được dữ liệu cũ `string[]`.
+- Backlink mở đúng dòng (`onNoteOpen(noteId, line?)`); QuickOpen trên web có alias; desktop mở được `[[Alias]]`.
+- Phone: lỗi chi tiết của WebDAV/Git sync qua i18n (`phone.sync.*`), tách mã lỗi khỏi thông báo.
+- `docs/views/bases.md` đối chiếu với code của fork.
+
+Đã xét và không làm: importer Rust của upstream (`fs_import_notes`) không có đường nối vào `AppImport` mà không làm giao diện mới; xem phương án ở mục dưới.
+
+## Còn lại (đợt sau)
+
+1. Importer native: thêm prop `nativeImport` tuỳ chọn cho `AppImport` (chỉ desktop truyền, chọn nguồn qua hộp thoại native) để có thêm 6 nguồn: Keep, Roam, Logseq, Bear, Textbundle, CSV, kèm chuỗi i18n.
+2. Bookmark: desktop chưa tạo được bookmark heading/tìm kiếm (cần hotkey và nút ngôi sao ở `VaultSearch`); mở bookmark tìm kiếm chưa điền sẵn câu tìm (`VaultSearch` cần `initialQuery`); web chưa có bookmark thư mục.
+3. Web: mở attachment từ Canvas chưa được (`page.tsx` web chưa mở attachment theo đường dẫn); backend chưa trả số dòng cho backlink; chưa có luồng thay đổi từ trình duyệt/thiết bị khác.
+4. Sandbox plugin cộng đồng chưa có `listFiles`/`onChange`/`excludedPatterns`, và `openFile` trong sandbox bỏ qua tuỳ chọn trang.
+5. `![[Alias]]` (embed) chưa nhận alias.
+6. Giao diện Bases (`BaseView.tsx`, `mount-base.ts`) còn chữ cứng tiếng Anh.
+7. `mcpName`, `mcp/server.json`, `glama.json` còn `thejacedev` (đổi cả ba nếu fork tự publish MCP).
+8. Chưa kiểm bằng mắt: render Canvas/Graph/bookmark trên app thật, link và PDF theo trang trong thẻ Canvas, WebDAV và tên bản xung đột trên điện thoại thật.

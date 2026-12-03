@@ -5,7 +5,9 @@ import {
   buildGraphModel,
   graphNoteFromContent,
   groupMatches,
+  isExcludedPath,
   readGraphSettings,
+  withoutExcludedNotes,
   type GraphFilters,
 } from "../src/graph-model";
 
@@ -147,5 +149,29 @@ describe("readGraphSettings", () => {
     expect(s.look.linkDistance).toBe(0);
     expect(s.look.repelForce).toBe(DEFAULT_GRAPH_LOOK.repelForce);
     expect(s.look.textFade).toBe(0.8);
+  });
+});
+
+describe("excluded files", () => {
+  it("matches folders, files and *.ext from the top of the vault, case-insensitively, like desktop's rule", () => {
+    const patterns = ["Archive", "Templates/Old.md", "*.tmp", "/Leading/", "Drafts\\Sub"];
+    expect(isExcludedPath("Archive/2024/Note.md", patterns)).toBe(true);
+    expect(isExcludedPath("archive", patterns)).toBe(true);
+    expect(isExcludedPath("Archived/Note.md", patterns)).toBe(false);
+    expect(isExcludedPath("Templates/old.md", patterns)).toBe(true);
+    expect(isExcludedPath("Templates/Older.md", patterns)).toBe(false);
+    expect(isExcludedPath("a/b/c.TMP", patterns)).toBe(true);
+    expect(isExcludedPath("Leading/x.md", patterns)).toBe(true);
+    expect(isExcludedPath("Drafts/Sub/x.md", patterns)).toBe(true);
+    expect(isExcludedPath("Hub.md", [])).toBe(false);
+    expect(isExcludedPath("Hub.md", ["*", "", "  "])).toBe(false);
+  });
+
+  it("leaves excluded notes out of the graph, so links to them count as missing", () => {
+    const kept = withoutExcludedNotes(notes, ["Projects", "*.MD.bak", "lonely.md"]);
+    expect(kept.map((n) => n.path)).toEqual(["Hub.md", "A.md", "B.md", "C.md"]);
+    expect(withoutExcludedNotes(notes, [])).toBe(notes);
+    const model = buildGraphModel(kept, filters({ existingOnly: false }), null);
+    expect(labels(model)).toEqual(["A", "B", "C", "Ghost", "Hub", "Roadmap"]);
   });
 });

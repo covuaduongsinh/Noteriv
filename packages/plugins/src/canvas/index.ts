@@ -19,6 +19,8 @@ export function labelsFor(api: PluginApi): CanvasLabels & { create: string; fail
     failed: t("failed"),
     searchNotes: t("searchNotes"),
     noMatchingNotes: t("noMatchingNotes"),
+    searchFiles: t("searchFiles"),
+    noMatchingFiles: t("noMatchingFiles"),
     noteNotFound: t("noteNotFound"),
     pickImage: t("pickImage"),
     upload: t("upload"),

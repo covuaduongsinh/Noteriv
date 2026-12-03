@@ -17,6 +17,10 @@ import {
   strongEtag,
   toRemoteFile,
 } from '@/lib/webdav-client';
+import { applyLanguage } from '@/lib/i18n';
+
+// The messages are checked in English, whatever language this computer uses.
+applyLanguage('en');
 
 // ── Reading the server's answers ──
 
@@ -183,8 +187,21 @@ test('two remote folders overlap when they are the same or one holds the other',
 });
 
 test('a refusal is put in words', () => {
-  assert.match(explainStatus(401, 'Uploading'), /username or password/);
-  assert.match(explainStatus(403, 'Uploading'), /Uploading was refused/);
-  assert.match(explainStatus(507, 'Uploading'), /out of storage/);
-  assert.equal(explainStatus(500, 'Uploading'), 'Uploading failed: the server answered HTTP 500.');
+  assert.match(explainStatus(401, 'upload'), /username or password/);
+  assert.match(explainStatus(403, 'upload'), /Uploading was refused/);
+  assert.match(explainStatus(507, 'upload'), /out of storage/);
+  assert.equal(explainStatus(500, 'upload'), 'Uploading failed: the server answered HTTP 500.');
+  assert.equal(explainStatus(500, 'download'), 'Downloading failed: the server answered HTTP 500.');
+});
+
+test('a refusal and a bad address are put in the app language', () => {
+  applyLanguage('vi');
+  try {
+    assert.equal(explainStatus(500, 'download'), 'Tải về thất bại: máy chủ trả về HTTP 500.');
+    assert.equal(explainStatus(403, 'createFolder'), 'Tạo thư mục bị từ chối (HTTP 403). Có thể tài khoản không có quyền.');
+    assert.throws(() => rootUrl({ url: 'not a url', remotePath: '' }), /Địa chỉ máy chủ không hợp lệ/);
+  } finally {
+    applyLanguage('en');
+  }
+  assert.throws(() => rootUrl({ url: 'not a url', remotePath: '' }), /The server URL is not a valid address/);
 });

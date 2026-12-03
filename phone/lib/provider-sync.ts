@@ -1,6 +1,7 @@
 import { GitProvider } from '@/types';
 import * as FS from '@/lib/file-system';
 import * as GitHub from '@/lib/github-sync';
+import { t } from '@/lib/i18n';
 import { getItem, KEYS } from '@/lib/storage';
 import {
   contentHash,
@@ -121,23 +122,26 @@ function serverMessage(body: string): string {
 
 /** What a refused request most likely means, in words the person holding the phone can act on. */
 export function explainStatus(provider: SyncProvider, status: number, body = ''): string {
-  if (status === 401) return 'the server rejected the token (401). It may be mistyped, expired or revoked.';
-  if (status === 404) return 'repository not found (404). Check the address, and that the token can see this repository.';
+  if (status === 401) return t('phone.sync.git.rejectedToken');
+  if (status === 404) return t('phone.sync.git.repoNotFound');
   // GitLab names a scope problem; every other 403 is about what the account may do.
   if (status === 403 && provider === 'gitlab' && body.includes('insufficient_scope')) {
-    return 'the token is not allowed to do this (403). A GitLab token needs the "api" scope; read_repository and write_repository are not enough for the phone app.';
+    return t('phone.sync.git.gitlabScope');
   }
   // GitLab's words for a token whose role may not write to the branch.
   if (status === 403 && provider === 'gitlab' && body.includes('not allowed to push into this branch')) {
-    return 'the token may not write to this branch (403). Its role is too low, or the branch is protected: give the token the Maintainer role, or allow its role to push under Settings > Repository > Protected branches on GitLab.';
+    return t('phone.sync.git.gitlabPush');
   }
   const said = serverMessage(body);
   if (status === 403) {
-    const role = provider === 'gitlab' ? ' On GitLab, check the role of the token: Guest cannot read a private repository, and writing needs Developer or Maintainer.' : '';
-    return `the server refused this (403${said ? `: ${said}` : ''}). The token or its account may not be allowed to read or change this repository.${role}`;
+    const refused = said ? t('phone.sync.git.forbiddenSaid', { said }) : t('phone.sync.git.forbidden');
+    return provider === 'gitlab' ? `${refused} ${t('phone.sync.git.gitlabRoleHint')}` : refused;
   }
-  return `the server answered ${status}${said ? `: ${said}` : ''}.`;
+  return said ? t('phone.sync.git.statusSaid', { status, said }) : t('phone.sync.git.status', { status });
 }
+
+/** The repository's own description could not be read: `checkRemote` passes this on as it is. */
+class RepositoryUnreadable extends Error {}
 
 async function refusal(remote: Remote, response: Response): Promise<string> {
   return explainStatus(remote.provider, response.status, await response.text().catch(() => ''));
@@ -159,7 +163,7 @@ interface RepositoryInfo {
 /** What the server says about the repository itself: its default branch, and what this token may do with it. */
 async function describeRepository(remote: Remote, token: string): Promise<RepositoryInfo> {
   const response = await api(remote, repositoryPath(remote), token);
-  if (!response.ok) throw new Error(`Could not read the repository: ${await refusal(remote, response)}`);
+  if (!response.ok) throw new RepositoryUnreadable(t('phone.sync.git.cannotReadRepo', { reason: await refusal(remote, response) }));
   return response.json();
 }
 
@@ -193,21 +197,22 @@ function gitlabRole(info: RepositoryInfo): number | null {
 async function gitlabAccessProblem(remote: Remote, token: string, info: RepositoryInfo, ref: string): Promise<string | null> {
   const level = gitlabRole(info);
   const role = level === null ? null : GITLAB_ROLES[level] ?? null;
-  const needs = 'Syncing needs the Maintainer role (Developer is enough when the branch is not protected). For a project or group access token the role is chosen when the token is created.';
+  const needs = t('phone.sync.git.needsMaintainer');
+  const hasRole = role ? ` ${t('phone.sync.git.hasRole', { role })}` : '';
   const response = await api(remote, `${repositoryPath(remote)}/repository/branches/${encodeURIComponent(ref)}`, token);
   if (response.status === 403) {
-    return `This token may not read the files in this repository.${role ? ` It has the ${role} role.` : ''} ${needs}`;
+    return `${t('phone.sync.git.cannotReadFiles')}${hasRole} ${needs}`;
   }
-  const readOnly = `This token may read this repository but not write to ${response.ok ? `its branch "${ref}"` : 'it'}, so notes from the phone could not be saved there.`;
+  const readOnly = response.ok ? t('phone.sync.git.readOnlyBranch', { branch: ref }) : t('phone.sync.git.readOnly');
   if (response.ok) {
     const found = await response.json();
     if (found.can_push !== false) return null;
     if (level !== null && level >= 30 && found.protected) {
-      return `${readOnly} The branch is protected and the token has the ${role} role: use a token with the Maintainer role, or allow ${role}s to push under Settings > Repository > Protected branches on GitLab.`;
+      return `${readOnly} ${t('phone.sync.git.protectedBranch', { role: role ?? String(level) })}`;
     }
-    return `${readOnly}${role ? ` It has the ${role} role.` : ''} ${needs}`;
+    return `${readOnly}${hasRole} ${needs}`;
   }
-  if (level !== null && level < 30) return `${readOnly} It has the ${role ?? 'a low'} role. ${needs}`;
+  if (level !== null && level < 30) return `${readOnly}${hasRole || ` ${t('phone.sync.git.lowRole')}`} ${needs}`;
   return null;
 }
 
@@ -219,10 +224,10 @@ async function gitlabAccessProblem(remote: Remote, token: string, info: Reposito
  */
 async function missingTree(remote: Remote, token: string, ref: string): Promise<null> {
   const response = await api(remote, repositoryPath(remote), token);
-  if (!response.ok) throw new Error(`Failed to get repository tree: ${await refusal(remote, response)}`);
+  if (!response.ok) throw new Error(t('phone.sync.git.treeFailed', { reason: await refusal(remote, response) }));
   const info = await response.json();
   if (remote.provider === 'gitlab' ? info.empty_repo === true : info.empty === true) return null;
-  throw new Error(`Failed to get repository tree: the repository has no branch "${ref}". Disconnect it and connect it again in Settings, so the app picks up its default branch.`);
+  throw new Error(t('phone.sync.git.treeFailed', { reason: t('phone.sync.git.noBranch', { branch: ref }) }));
 }
 
 /** The files on the remote, or null when the repository has no commits yet. */
@@ -232,7 +237,7 @@ async function listFiles(remote: Remote, token: string, ref: string): Promise<Re
     for (let page = 1; ; page++) {
       const response = await api(remote, `/projects/${encodeURIComponent(remote.project)}/repository/tree?ref=${encodeURIComponent(ref)}&recursive=true&per_page=100&page=${page}`, token);
       if (response.status === 404 && page === 1) return missingTree(remote, token, ref);
-      if (!response.ok) throw new Error(`Failed to get repository tree: ${await refusal(remote, response)}`);
+      if (!response.ok) throw new Error(t('phone.sync.git.treeFailed', { reason: await refusal(remote, response) }));
       const items = await response.json();
       files.push(...items.filter((item: { type: string }) => item.type === 'blob').map((item: { path: string; id: string }) => ({ path: item.path, sha: item.id })));
       if (items.length < 100) break;
@@ -245,14 +250,14 @@ async function listFiles(remote: Remote, token: string, ref: string): Promise<Re
   for (let page = 1; page <= 200; page++) {
     const response = await api(remote, `/repos/${remote.project}/git/trees/${encodeURIComponent(ref)}?recursive=1&per_page=1000&page=${page}`, token);
     if (page === 1 && (response.status === 404 || response.status === 400)) return missingTree(remote, token, ref);
-    if (!response.ok) throw new Error(`Failed to get repository tree: ${await refusal(remote, response)}`);
+    if (!response.ok) throw new Error(t('phone.sync.git.treeFailed', { reason: await refusal(remote, response) }));
     const data = await response.json();
     const items: { type: string; path: string; sha: string }[] = data.tree ?? [];
     files.push(...items.filter((item) => item.type === 'blob').map((item) => ({ path: item.path, sha: item.sha })));
     if (!data.truncated) return files;
     if (items.length === 0) break;
   }
-  throw new Error('The repository is too large to list; sync stopped so no note is lost');
+  throw new Error(t('phone.sync.git.tooLarge'));
 }
 
 /** GitLab's files API takes the path as one encoded segment; Gitea's contents API takes it as segments. */
@@ -264,11 +269,11 @@ async function readRemoteFile(remote: Remote, token: string, ref: string, path: 
   const encodedPath = encodeFilePath(remote, path);
   if (remote.provider === 'gitlab') {
     const response = await api(remote, `/projects/${encodeURIComponent(remote.project)}/repository/files/${encodedPath}/raw?ref=${encodeURIComponent(ref)}`, token);
-    if (!response.ok) throw new Error(`Failed to get file ${path}: ${response.status}`);
+    if (!response.ok) throw new Error(t('phone.sync.git.getFileFailed', { path, status: response.status }));
     return { content: await response.text() };
   }
   const response = await api(remote, `/repos/${remote.project}/contents/${encodedPath}?ref=${encodeURIComponent(ref)}`, token);
-  if (!response.ok) throw new Error(`Failed to get file ${path}: ${response.status}`);
+  if (!response.ok) throw new Error(t('phone.sync.git.getFileFailed', { path, status: response.status }));
   const data = await response.json();
   return { content: decodeBase64(data.content), sha: data.sha };
 }
@@ -280,10 +285,10 @@ async function readRemoteFile(remote: Remote, token: string, ref: string, path: 
  */
 async function gitlabLastCommit(remote: Remote, token: string, ref: string, path: string, sha: string): Promise<string> {
   const response = await api(remote, `/projects/${encodeURIComponent(remote.project)}/repository/files/${encodeFilePath(remote, path)}?ref=${encodeURIComponent(ref)}`, token, { method: 'HEAD' });
-  if (!response.ok) throw new Error(`Failed to check file ${path}: ${response.status}`);
-  if (response.headers.get('x-gitlab-blob-id') !== sha) throw new Error(`${path} changed on the remote; it is merged on the next sync`);
+  if (!response.ok) throw new Error(t('phone.sync.git.checkFileFailed', { path, reason: response.status }));
+  if (response.headers.get('x-gitlab-blob-id') !== sha) throw new Error(t('phone.sync.git.changedRemotely', { path }));
   const commit = response.headers.get('x-gitlab-last-commit-id');
-  if (!commit) throw new Error(`Failed to check file ${path}: no commit id`);
+  if (!commit) throw new Error(t('phone.sync.git.checkFileFailed', { path, reason: t('phone.sync.git.noCommitId') }));
   return commit;
 }
 
@@ -296,7 +301,7 @@ async function writeRemoteFile(remote: Remote, token: string, ref: string, path:
       method: sha ? 'PUT' : 'POST',
       body: JSON.stringify({ branch: ref, content, commit_message: message, encoding: 'text', ...(lastCommit ? { last_commit_id: lastCommit } : {}) }),
     });
-    if (!response.ok) throw new Error(`Failed to write file ${path}: ${await refusal(remote, response)}`);
+    if (!response.ok) throw new Error(t('phone.sync.git.writeFileFailed', { path, reason: await refusal(remote, response) }));
     return;
   }
   // Gitea/Forgejo create with POST and update with PUT (which requires the sha).
@@ -304,7 +309,7 @@ async function writeRemoteFile(remote: Remote, token: string, ref: string, path:
     method: sha ? 'PUT' : 'POST',
     body: JSON.stringify({ branch: ref, content: encodeBase64(content), message, ...(sha ? { sha } : {}) }),
   });
-  if (!response.ok) throw new Error(`Failed to write file ${path}: ${await refusal(remote, response)}`);
+  if (!response.ok) throw new Error(t('phone.sync.git.writeFileFailed', { path, reason: await refusal(remote, response) }));
 }
 
 export type RemoteCheck = { ok: true; branch: string } | { ok: false; problem: string };
@@ -319,18 +324,18 @@ export type RemoteCheck = { ok: true; branch: string } | { ok: false; problem: s
  */
 export async function checkRemote(remoteUrl: string, token: string, hint?: SyncProvider): Promise<RemoteCheck> {
   const no = (problem: string): RemoteCheck => ({ ok: false, problem });
-  if (hint === 'github' || detectProvider(remoteUrl) === 'github') return no('This is a GitHub address. Use "Connect GitHub" for it.');
+  if (hint === 'github' || detectProvider(remoteUrl) === 'github') return no(t('phone.sync.git.isGitHub'));
   const remote = parseRemote(remoteUrl, hint);
-  if (!remote) return no('That does not look like a repository address. Use the HTTPS clone URL, for example https://gitlab.com/you/notes.git');
+  if (!remote) return no(t('phone.sync.git.notRepoAddress'));
   try {
     if (remote.provider === 'gitlab') {
       // Any GitLab token may read its own description, whatever its scopes.
       const self = await api(remote, '/personal_access_tokens/self', token);
-      if (self.status === 401) return no(`Could not sign in: ${explainStatus('gitlab', 401)}`);
+      if (self.status === 401) return no(t('phone.sync.git.signInFailed', { reason: explainStatus('gitlab', 401) }));
       if (self.ok) {
         const info = await self.json();
         if (!info.granular && Array.isArray(info.scopes) && !info.scopes.includes('api')) {
-          return no(`This token has the scope${info.scopes.length === 1 ? '' : 's'} ${info.scopes.join(', ')}. The phone app talks to the GitLab API and needs a token with the "api" scope.`);
+          return no(t('phone.sync.git.missingApiScope', { count: info.scopes.length, scopes: info.scopes.join(', ') }));
         }
       }
     }
@@ -342,11 +347,16 @@ export async function checkRemote(remoteUrl: string, token: string, hint?: SyncP
     }
     return { ok: true, branch: ref };
   } catch (error) {
+    if (error instanceof RepositoryUnreadable) return no(error.message);
     const message = error instanceof Error ? error.message : String(error);
-    if (message.startsWith('Could not read the repository')) return no(message);
-    const plainHttp = remote.baseUrl.startsWith('http://') ? ' The address should start with https://.' : '';
-    return no(`Could not reach ${remote.baseUrl} (${message}).${plainHttp} Check the address and the connection. If the server uses a certificate from a private authority, install that CA certificate on the phone first.`);
+    const key = remote.baseUrl.startsWith('http://') ? 'phone.sync.git.unreachableHttp' : 'phone.sync.git.unreachable';
+    return no(t(key, { address: remote.baseUrl, reason: message }));
   }
+}
+
+/** The "Pull failed: " / "Push failed: " in front of a whole-run error, in the current language. */
+function runFailedPrefixes(): string[] {
+  return [t('phone.sync.git.pullFailed', { reason: '' }), t('phone.sync.git.pushFailed', { reason: '' })];
 }
 
 /**
@@ -354,11 +364,15 @@ export async function checkRemote(remoteUrl: string, token: string, hint?: SyncP
  * in full, because a bare count ("Errors: 2") gave nothing to act on.
  */
 export function describeResult(result: SyncResult): string {
-  const counts = `Pulled: ${result.pulled}, Pushed: ${result.pushed}`;
+  const counts = t('phone.settings.syncCounts', { pulled: result.pulled, pushed: result.pushed });
   if (result.errors.length === 0) return counts;
-  const first = result.errors[0].replace(/^(Pull|Push) failed: /, '').replace(/\.$/, '');
-  const more = result.errors.length > 1 ? ` (and ${result.errors.length - 1} more)` : '';
-  return `Sync failed: ${first}${more}. ${counts}`;
+  let first = result.errors[0];
+  // "Sync failed: Pull failed: ..." says it twice. The prefix comes from the same keys the error was written with.
+  const prefix = runFailedPrefixes().find((candidate) => candidate !== '' && first.startsWith(candidate));
+  if (prefix) first = first.slice(prefix.length);
+  first = first.replace(/\.$/, '');
+  if (result.errors.length === 1) return t('phone.sync.git.syncFailed', { error: first, counts });
+  return t('phone.sync.git.syncFailedMore', { error: first, count: result.errors.length - 1, counts });
 }
 
 const markdown = (path: string) => /\.(md|markdown)$/i.test(path) && !path.startsWith('.noteriv/');
@@ -375,7 +389,7 @@ async function deleteRemoteFile(remote: Remote, token: string, ref: string, path
         method: 'DELETE',
         body: JSON.stringify({ branch: ref, message, sha }),
       });
-  if (!response.ok) throw new Error(`Failed to delete file ${path}: ${response.status} ${await response.text()}`);
+  if (!response.ok) throw new Error(t('phone.sync.git.deleteFileFailed', { path, reason: `${response.status} ${await response.text()}` }));
 }
 
 /**
@@ -384,7 +398,7 @@ async function deleteRemoteFile(remote: Remote, token: string, ref: string, path
  */
 async function pullOnce(vaultPath: string, token: string, remoteUrl: string, branchName?: string, hint?: SyncProvider): Promise<SyncResult> {
   const remote = parseRemote(remoteUrl, hint);
-  if (!remote) return { pulled: 0, pushed: 0, errors: ['Unknown Git provider. Choose GitLab or Gitea/Forgejo for self-hosted remotes.'] };
+  if (!remote) return { pulled: 0, pushed: 0, errors: [t('phone.sync.git.unknownProvider')] };
   if (remote.provider === 'github') return GitHub.pull(vaultPath, token, remoteUrl, branchName);
   const result: SyncResult = { pulled: 0, pushed: 0, errors: [] };
   try {
@@ -428,7 +442,7 @@ async function pullOnce(vaultPath: string, token: string, remoteUrl: string, bra
             base[file.path] = remoteHash;
             break;
           case 'take-remote':
-            if (!FS.writeFile(localPath, remoteFile.content)) throw new Error('could not write the note');
+            if (!FS.writeFile(localPath, remoteFile.content)) throw new Error(t('phone.sync.git.noteNotWritten'));
             base[file.path] = remoteHash;
             result.pulled++;
             break;
@@ -436,22 +450,22 @@ async function pullOnce(vaultPath: string, token: string, remoteUrl: string, bra
             break;
           case 'conflict':
             // Both versions kept; with the remote's saved as a copy, push may upload this device's.
-            if (!(await writeConflictCopy(vaultPath, file.path, remoteFile.content))) throw new Error('could not keep the remote version as a conflict copy');
+            if (!(await writeConflictCopy(vaultPath, file.path, remoteFile.content))) throw new Error(t('phone.sync.git.conflictCopyFailed'));
             base[file.path] = remoteHash;
             result.pulled++;
             break;
         }
         if (file.sha) shas[file.path] = file.sha;
-      } catch (error) { result.errors.push(`Pull ${file.path}: ${error instanceof Error ? error.message : String(error)}`); }
+      } catch (error) { result.errors.push(t('phone.sync.git.pullFile', { path: file.path, reason: error instanceof Error ? error.message : String(error) })); }
     }
     saveSyncBase(vaultPath, remoteUrl, branchName, base, shas);
-  } catch (error) { result.errors.push(`Pull failed: ${error instanceof Error ? error.message : String(error)}`); }
+  } catch (error) { result.errors.push(t('phone.sync.git.pullFailed', { reason: error instanceof Error ? error.message : String(error) })); }
   return result;
 }
 
 async function pushOnce(vaultPath: string, token: string, remoteUrl: string, branchName?: string, hint?: SyncProvider): Promise<SyncResult> {
   const remote = parseRemote(remoteUrl, hint);
-  if (!remote) return { pulled: 0, pushed: 0, errors: ['Unknown Git provider. Choose GitLab or Gitea/Forgejo for self-hosted remotes.'] };
+  if (!remote) return { pulled: 0, pushed: 0, errors: [t('phone.sync.git.unknownProvider')] };
   if (remote.provider === 'github') return GitHub.push(vaultPath, token, remoteUrl, branchName);
   const result: SyncResult = { pulled: 0, pushed: 0, errors: [] };
   try {
@@ -492,7 +506,7 @@ async function pushOnce(vaultPath: string, token: string, remoteUrl: string, bra
         // The new sha is not returned here; the next pull reads the note once, finds it equal and records it.
         delete shas[path];
         result.pushed++;
-      } catch (error) { result.errors.push(`Push ${path}: ${error instanceof Error ? error.message : String(error)}`); }
+      } catch (error) { result.errors.push(t('phone.sync.git.pushFile', { path, reason: error instanceof Error ? error.message : String(error) })); }
     }
 
     // Notes deleted (or renamed away) here since the last agreement; checked one by one, as on GitHub.
@@ -512,11 +526,11 @@ async function pushOnce(vaultPath: string, token: string, remoteUrl: string, bra
           }
           delete base[path];
           delete shas[path];
-        } catch (error) { result.errors.push(`Delete ${path}: ${error instanceof Error ? error.message : String(error)}`); }
+        } catch (error) { result.errors.push(t('phone.sync.git.deleteFile', { path, reason: error instanceof Error ? error.message : String(error) })); }
       }
     }
     saveSyncBase(vaultPath, remoteUrl, branchName, base, shas);
-  } catch (error) { result.errors.push(`Push failed: ${error instanceof Error ? error.message : String(error)}`); }
+  } catch (error) { result.errors.push(t('phone.sync.git.pushFailed', { reason: error instanceof Error ? error.message : String(error) })); }
   return result;
 }
 
@@ -572,5 +586,5 @@ export function sync(vaultPath: string, token: string, remote: string, branch?: 
 export function freshClone(vaultPath: string, token: string, remoteUrl: string, branch?: string, hint?: SyncProvider): Promise<SyncResult> {
   const remote = parseRemote(remoteUrl, hint);
   if (remote?.provider === 'github') return serialized(() => GitHub.freshClone(vaultPath, token, remoteUrl, branch));
-  return Promise.resolve({ pulled: 0, pushed: 0, errors: ['Fresh Clone is currently available for GitHub remotes only. Use Sync Now for this provider.'] });
+  return Promise.resolve({ pulled: 0, pushed: 0, errors: [t('phone.sync.git.freshCloneGitHubOnly')] });
 }

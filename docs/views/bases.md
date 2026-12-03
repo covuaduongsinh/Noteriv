@@ -51,7 +51,7 @@ A base is a plain text file, so you can also make one in any text editor. An emp
 
 ## Opening a Base
 
-Click a `.base` file in the file list. It opens in a tab of its own. A [link](../features/wiki-links.md) to the file, such as `[[Projects.base]]`, opens it too.
+Click a `.base` file in the file list. It opens in a tab of its own. A [link](../features/wiki-links.md) to the file, such as `[[Projects.base]]`, does not open it yet: links are looked up among notes only.
 
 Quick Open lists notes only, so it does not find bases.
 
@@ -71,7 +71,7 @@ Under the bar is the toolbar of the views:
 |---|---|
 | View tabs | One tab for each view in the file, with the view's name. Shown when the base has two or more views |
 | **Filter** box | Keeps the rows where one of the view's columns shows the text you type |
-| Count | How many rows are on show, such as `12 results`. When a view's `limit` cut the list, it reads like `10 of 25` |
+| Count | How many rows are on show, such as `12 results`. When the view has a `limit` and fewer rows are on show than matched, it reads like `10 of 25` |
 | **Copy as CSV** | Copies the rows on show to the clipboard |
 | **Refresh** | Reads the vault again and redraws the view |
 
@@ -92,14 +92,14 @@ A sort made this way takes the place of the view's own `sort` while it is on. It
 **Copy as CSV** puts the rows on show on the clipboard, for pasting into a spreadsheet. The button reads **Copied** for a moment afterwards. The first line holds the column headings. Each line after it is one row, in the order shown, with the columns of the view.
 
 - A cell holds the text of its value: `true` or `false` for a checkbox, the items of a list separated by commas.
-- A field that holds a comma, a quotation mark or a line break is put in quotation marks.
+- A field that holds a comma, a quotation mark or a line break, or that starts or ends with a space, is put in quotation marks.
 - The file name column holds the name with its extension.
 - A cell that failed holds its error message.
 - Group headings and summaries are not copied.
 
 ### Refresh
 
-A base reads the vault when it is opened. A change you make to a note after that does not appear in the base until you click **Refresh**.
+A base reads the vault when its tab is shown. A change you make to a note after that does not appear in the base until you click **Refresh**, or switch to another tab and back.
 
 ### Edit as Text
 
@@ -117,7 +117,7 @@ Things to know:
 - A base that reads correctly is saved by itself, a little under a second after you stop typing. Text that cannot be read as a base is not saved while you type, so a half-written line does not replace the file.
 - When you leave the tab, by switching to another tab or closing the base, whatever is not saved yet is written to the file as it is, whether or not it reads as a base. Nothing you typed is lost on a change of tab.
 - **Save** is only shown while the text is on show. If you hide the text with changes in it, they are kept, and the `Not saved` label stays until they are saved.
-- The tab reads the file when it opens. It does not pick up a change made to the file somewhere else while it is open.
+- The tab reads the file each time it is shown. It does not pick up a change made to the file somewhere else while it stays on screen.
 
 ### How Values Are Shown
 
@@ -129,7 +129,7 @@ Things to know:
 | A date | `2025-05-27`, or `2025-05-27 08:30:00` when it has a time |
 | A duration | Words, to its two largest units: `3 days 4 hours` |
 | A list | Its items, separated by commas |
-| A link to a file | The last part of its path, or its display text. Click it to open the file |
+| A link to a file | The last part of its path without `.md` or `.markdown`, or its display text. Click it to open the file |
 | A web address | The address, or its display text. Click it to open it in your browser |
 | A tag | The tag with its `#` |
 | A nested mapping | JSON text |
@@ -143,7 +143,7 @@ A base shows values. It does not change them: the checkboxes cannot be clicked, 
 
 ## Bases Inside a Note
 
-> **Not in this edition yet.** The note editor shared by the web and desktop apps does not draw `base` code blocks or `![[file.base]]` embeds: a block is shown as ordinary code and an embed as a link. Open the `.base` file in a tab instead. This section describes how they work in upstream Noteriv and keeps the format for when they arrive; the `this` value below has no use until then.
+> **Not in this edition yet.** The note editor shared by the web and desktop apps does not draw `base` code blocks or `![[file.base]]` embeds: a block is shown as ordinary code, and an embed as a plain chip with the file's name that does not open it. Open the `.base` file in a tab instead. This section describes how they work in upstream Noteriv and keeps the format for when they arrive. Until then, `this` only has a value in a base's own tab, where it is the `.base` file.
 
 A base can be drawn inside a note in two ways: written in the note as a `base` code block, or kept in a `.base` file and embedded. Either way the base appears in a box with the same toolbar as in a tab. The box grows to 420 pixels high and then scrolls.
 
@@ -285,7 +285,7 @@ Each entry of `views` is a mapping with these keys:
 | Key | What it holds | When left out |
 |---|---|---|
 | `type` | `table`, `cards` or `list`. See [View Types](#view-types) | `table` |
-| `name` | The name on the view's tab, and the name an embed asks for | The type with a capital letter, such as `Table` |
+| `name` | The name on the view's tab | The type with a capital letter, such as `Table` |
 | `filters` | Filters for this view alone | No extra filters |
 | `order` | The properties to show, in order. In a table these are the columns | `file.name` alone |
 | `sort` | The properties to sort the rows by | The rows are not sorted |
@@ -512,6 +512,7 @@ Inside text, `\"` and `\'` write a quotation mark, `\\` a backslash, `\n` a new 
 | Operator | What it does |
 |---|---|
 | `+` `-` `*` `/` `%` | Add, subtract, multiply, divide, and the remainder of a division |
+| `-` in front of a value | The number or duration with its sign turned round: `-price` |
 | `==` `!=` | Equal, not equal |
 | `<` `<=` `>` `>=` | Less than, at most, greater than, at least |
 | `&&` | And |
@@ -526,8 +527,8 @@ Things to know:
 - **`+` also joins text.** When either side is text, the two are joined: `"$" + price`. This means `"3" + 4` gives `34`. The other arithmetic operators read text that holds a number as that number: `"3.50" * 2` gives `7`.
 - **A single `=` is an error.** Write `==` to compare.
 - **Text is compared exactly.** `status == "done"` is false for `Done`.
-- **Equality reads across kinds.** A number equals text that holds the same number. A date equals text that reads as the same date. A tag equals its name with or without the `#`, in any letter case. A link equals a file when it points at that file. Two lists are equal when they hold equal items in the same order.
-- **`<` and `>` need two values of one kind:** two numbers, two dates, two durations or two pieces of text. Comparing text with a number is an error, unless the text holds a number.
+- **Equality reads across kinds.** A number equals text that holds the same number. A date equals text that reads as the same date. A tag equals its name with or without the `#`, in any letter case. A link equals a file when it points at that file. A web address equals its text, and a duration equals text that holds the same duration. Two lists are equal when they hold equal items in the same order, and two mappings when they hold the same keys with equal values.
+- **`<` and `>` need two values of one kind:** two numbers, two dates, two durations, two checkboxes or two pieces of text. A date can also be compared with text that holds a date, and a duration with text that holds a duration. Comparing text with a number is an error, unless the text holds a number.
 - **`&&` and `||` give true or false,** whatever the values on each side. The right side is not worked out when the left side settles the answer.
 - **Dividing by zero is an error.**
 
@@ -590,7 +591,7 @@ These are known for every row. The last column is the heading a column gets when
 | `file.size` | The size in bytes. 0 for a file that is not a note | file size |
 | `file.ctime` | When the note was created, as a date with a time. Where the system does not record this, the modified time | created time |
 | `file.mtime` | When the note was last modified, as a date with a time | modified time |
-| `file.tags` | The note's tags, from its text and from the `tags` property | file tags |
+| `file.tags` | The note's tags, from its text and from the `tags` property (or `tag`, when there is no `tags`) | file tags |
 | `file.links` | The `[[links]]` and `![[embeds]]` in the text of the note, and its markdown links to files in the vault | links |
 | `file.embeds` | Always an empty list. Embeds are in `file.links` | embeds |
 | `file.backlinks` | Links to the files that link to this one | backlinks |
@@ -637,7 +638,7 @@ If a note has a property with one of these names, write `note.value` to read the
 | Today, with no time | `today()` |
 | A length of time | `duration("1h 30m")` |
 
-`date()` reads `YYYY-MM-DD`, with a time after a space or a `T` if you want one, and a zone such as `Z` or `+02:00` after the time. All dates are shown in your computer's local time.
+`date()` reads `YYYY-MM-DD`, with a time after a space or a `T` if you want one, and a zone such as `Z` or `+02:00` after the time. Text in another form is passed to the date reading built into the app, which understands forms such as `5 January 2025`; a number is read as milliseconds since the start of 1970. All dates are shown in your computer's local time.
 
 The parts of a date are read with a dot: `year`, `month`, `day`, `hour`, `minute`, `second` and `millisecond`. `due.year` gives `2025`.
 
@@ -659,9 +660,10 @@ today() + "1M" + "2d"
 | Minutes | `m`, `minute`, `minutes` |
 | Seconds | `s`, `second`, `seconds` |
 
-The one-letter units depend on case: `M` is a month and `m` is a minute. The words do not. Several units can be written together: `"1h 30m"`.
+The one-letter units depend on case: `M` is a month and `m` is a minute. The words do not. Several units can be written together: `"1h 30m"`. An amount can have a fraction or a minus sign: `"1.5h"`, `"-2d"`.
 
-- Adding a month keeps the day of the month where it can: 31 January plus `"1M"` is 28 February.
+- The date has to come first. With the text first, `"2w" + due` joins the two as text.
+- Adding a month keeps the day of the month where it can: 31 January plus `"1M"` is 28 February, or 29 February in a leap year.
 - Adding a duration to a date that is missing gives nothing.
 
 **The time between two dates.** Subtracting one date from another gives a duration. Its length is read with a dot, in `years`, `months`, `weeks`, `days`, `hours`, `minutes`, `seconds` or `milliseconds`:
@@ -722,7 +724,7 @@ Month and weekday names are in English. Put words in square brackets: outside th
 
 There are two kinds of function. A global function is called by its name: `today()`. The others are called on a value, after a dot: `title.lower()`. The tables below list every function there is.
 
-To call a function on a number written in the expression, put the number in brackets: `(2.5).round()`.
+To call a function on a negative number written in the expression, put the number in brackets: `(-5).abs()`. Without them, `-5.abs()` is read as `-(5.abs())`, which gives `-5`.
 
 ### Global Functions
 
@@ -775,11 +777,11 @@ These also work on a web address and on a tag. Matching is exact: upper and lowe
 | `slice(start, end)` | Part of the text, from `start` up to `end`, counted from 0. `end` is optional | `"hello".slice(1, 4)` gives `ell` |
 | `split(separator, n)` | A list of the pieces between separators. `n` is optional and keeps the first `n` pieces | `"a,b,c,d".split(",", 3)` gives `a`, `b`, `c` |
 | `startsWith(text)` | Whether it starts with the given text | `"hello".startsWith("he")` gives `true` |
-| `title()` | The text with each word starting with a capital | `"hello world".title()` gives `Hello World` |
+| `title()` | The text with each word starting with a capital and the rest of the word in lower case | `"hELLO world".title()` gives `Hello World` |
 | `trim()` | The text without the spaces at its ends | `"  hi  ".trim()` gives `hi` |
 | `upper()` | The text in upper case | `"hello".upper()` gives `HELLO` |
 
-`repeat()` fails when the result would be longer than 1,000,000 characters.
+`repeat()` fails when the result would be longer than 1,000,000 characters. `split()` also takes a regular expression as the separator.
 
 ### Numbers
 
@@ -791,7 +793,7 @@ These also work on a web address and on a tag. Matching is exact: upper and lowe
 | `round(digits)` | The number rounded to the nearest whole, or to `digits` decimal places | `(2.3333).round(2)` gives `2.33` |
 | `toFixed(digits)` | Text with exactly `digits` decimal places | `(3.14159).toFixed(2)` gives `3.14` |
 
-`toFixed()` gives text, not a number. Use `round()` when the result has to be sorted or added up as a number.
+`toFixed()` gives text, not a number. Use `round()` when the result has to be sorted or added up as a number. Both take from 0 to 100 decimal places.
 
 ### Dates
 
@@ -820,7 +822,7 @@ These also work on a web address and on a tag. Matching is exact: upper and lowe
 | `sort()` | The list from smallest to largest, with empty items last | `[10, 9, 100].sort()` gives `9`, `10`, `100` |
 | `unique()` | The list with repeated values removed | `[1, 2, 2, 3].unique()` gives `1`, `2`, `3` |
 
-The `contains` functions compare the way `==` does. See [Names Inside a Function](#names-inside-a-function) for `value`, `index` and `acc`.
+The `contains` functions compare the way `==` does. `join()` fails when the result would be longer than 1,000,000 characters. See [Names Inside a Function](#names-inside-a-function) for `value`, `index` and `acc`.
 
 ### Links
 
@@ -889,7 +891,7 @@ A summary is shown under its own column, so the property has to be in the view's
 
 Things to know:
 
-- The name can be written in any letter case.
+- The name of a built-in summary can be written in any letter case. The name of a [custom summary](#custom-summaries) has to match exactly.
 - The number summaries count text that holds a number, such as the result of `toFixed()`. Other values are skipped.
 - A summary with nothing to work on, such as `Average` over a column with no numbers, is empty.
 - A cell that failed counts as empty.
@@ -915,7 +917,7 @@ views:
 
 A summary formula is not run for a row, so a plain property name holds nothing in it. Work from `values`.
 
-If a custom summary has the name of a built-in one, the custom one is used. A name that is neither gives the error `There is no summary called "…"` in the summary row.
+If a custom summary has the name of a built-in one, the custom one is used. A name that is neither shows a warning sign in the summary row. Point at it to read `There is no summary called "…"`.
 
 ## View Types
 
@@ -942,7 +944,7 @@ A cards view shows each file as a card in a grid. A card holds:
 
 - A cover, when the view has an `image` key. See below.
 - The name of the file, as a link that opens it.
-- A line for each property in `order`, with its display name and its value. `file.name`, `file.basename` and the cover property are left out, and so is a property with no value.
+- A line for each property in `order`, with its display name and its value. `file.name`, `file.basename` and the cover property are left out, and so is a property that holds nothing or an empty list.
 
 With `groupBy`, each group has a heading with its value and its number of cards.
 
@@ -1026,10 +1028,7 @@ A cell that failed is sorted last, is grouped under `None`, and counts as empty 
 | `The vault could not be read.` | Reading the files failed. Click **Refresh** to try again |
 | `No files match this view.` | The filters of the base and the view leave no file |
 | `Nothing matches the filter.` | No row shows the text in the **Filter** box |
-| `There is no view called "Cards". Showing "Table".` | An embed asks for a view the base does not have |
-| `This base could not be read.` | The file of an embedded base could not be read |
 | `This base is no longer there.` | The file of the base in this tab could not be found |
-| `A base needs an open vault.` | A `base` block is drawn with no vault open |
 
 ## Limits
 
@@ -1041,11 +1040,12 @@ A cell that failed is sorted last, is grouped under `None`, and counts as empty 
 - **Icons.** `icon()` shows the icon's name, not a drawing.
 - **`file.embeds`** is always empty.
 - **Links in properties** are not counted by `file.links`, `file.backlinks` or `file.hasLink()`.
-- **Files that are not notes** have no size or dates.
-- **Opening a link.** A file's name always opens the file. A link in another column is found the way a [wiki-link](../features/wiki-links.md#how-resolution-works) is, by name as well as by path, in a base's tab and inside a note. The part after `#` is not used: the file opens at its top.
+- **Files that are not notes** have a size of 0, and their `file.ctime` and `file.mtime` read as 1 January 1970.
+- **Only in a tab.** A base is drawn in its own tab. `base` code blocks and `![[file.base]]` embeds in a note are not drawn in this edition. See [Bases Inside a Note](#bases-inside-a-note).
+- **Opening a link.** A file's name always opens the file. A link in another column is found the way a [wiki-link](../features/wiki-links.md#how-resolution-works) is, by name as well as by path. The part after `#` is not used: the file opens at its top.
 - **Date formats** use English month and weekday names.
 - **Long frontmatter.** Frontmatter longer than 64 KiB is not read, and the note is listed with no properties.
-- **Refreshing** is by hand, with the **Refresh** button.
+- **Refreshing** is by hand, with the **Refresh** button or by switching to another tab and back.
 
 ## Examples
 
@@ -1145,9 +1145,11 @@ views:
       - cuisine
 ```
 
-Embed the second view in a note with `![[Recipes.base#Titles]]`.
+Open the base in its tab and pick **Titles** in the view tabs to see the second view.
 
 ### Notes That Link Here
+
+> **Not in this edition yet.** This example needs a `base` block inside a note, which this edition does not draw (see [Bases Inside a Note](#bases-inside-a-note)). Put in a `.base` file, `this` is the base file itself, so the list would show the files that link to the base.
 
 A `base` block that lists the ten most recently changed files that link to the note it is written in. Because it uses `this`, the same block gives a different list in each note.
 
@@ -1172,7 +1174,7 @@ views:
 ## Tips
 
 - **Start from Create New Base.** The file it makes is a working base. Change one key at a time with **Edit as text** and watch the view.
-- **Watch the `Not saved` label.** It stays while the text does not read as a base. Fix the line the message names, and the base saves itself.
+- **Watch the `Not saved` label.** Text that does not read as a base is not saved by itself, so the label stays. Fix the line the message names, and the base saves itself. **Save**, `Ctrl+S` and leaving the tab write the text as it is, even when it does not read as a base.
 - **Quote a statement when in doubt.** Single quotes around a filter or formula keep YAML from reading it its own way.
 - **Filter on the extension** to keep images and other files out of a base: `file.ext == "md"`.
 - **Use `file.hasTag()` for tags.** It sees tags in the text and in the frontmatter, and nested tags.

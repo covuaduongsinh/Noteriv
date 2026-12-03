@@ -153,4 +153,28 @@ describe("PDFViewer", () => {
     expect(services.saveAnnotations).toHaveBeenCalledWith("t", []);
     el.remove();
   });
+
+  it("shows the page the file was opened at once the PDF has loaded", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    const scrolled: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.getAttribute("data-page-container") ?? "");
+    };
+    try {
+      await act(async () =>
+        root.render(<PDFViewer target="t" name="paper.pdf" services={fakeServices([])} labels={labels} onClose={() => {}} initialPage={2} />),
+      );
+      await wait(80);
+      expect(scrolled).toEqual(["2"]);
+      expect(el.textContent).toContain("2 / 2");
+      await act(async () => root.unmount());
+    } finally {
+      Element.prototype.scrollIntoView = original;
+      el.remove();
+    }
+  });
 });

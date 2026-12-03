@@ -568,6 +568,23 @@ test('one file the server will not give does not stop the others', async () => {
   assert.deepEqual(counts(await b.clean()), [0, 1, 0, 0]);
 });
 
+test("a file's error is written in the app language", async () => {
+  const a = phone('a');
+  const b = phone('b');
+  a.write('Bad.md', 'bad');
+  await a.clean();
+
+  server.fail('GET', 'Notes/Bad.md', 500);
+  applyLanguage('vi');
+  try {
+    const outcome = await b.sync();
+    assert.deepEqual(outcome.errors, ['Bad.md: Tải về thất bại: máy chủ trả về HTTP 500.']);
+  } finally {
+    applyLanguage('en');
+    server.heal();
+  }
+});
+
 test('an unreadable folder stops the sync instead of deleting its notes', async () => {
   const a = phone('a');
   a.write('Open.md', 'open');

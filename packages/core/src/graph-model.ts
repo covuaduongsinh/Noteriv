@@ -153,6 +153,28 @@ export function graphNoteFromContent(path: string, content: string, ctime = 0): 
   return { path, name, links, tags, aliases, ctime };
 }
 
+/**
+ * Whether a vault path is left out by the "Excluded files" patterns: a folder or file path from the top of the vault
+ * ("Archive", "Templates/Old.md"), or `*.ext` for every file with that ending; case-insensitive. The same rule as
+ * desktop's `isExcludedPath` (file-list.ts) and the backend search (`search.rs`).
+ */
+export function isExcludedPath(path: string, patterns: readonly string[]): boolean {
+  if (patterns.length === 0) return false;
+  const p = path.replace(/\\/g, "/").toLowerCase();
+  return patterns.some((raw) => {
+    const pattern = raw.trim().replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+    if (!pattern) return false;
+    if (pattern.startsWith("*")) return pattern.length > 1 && p.endsWith(pattern.slice(1));
+    const folder = pattern.replace(/\/+$/, "");
+    return p === folder || p.startsWith(folder + "/");
+  });
+}
+
+/** The notes the graph shows: those no "Excluded files" pattern leaves out (upstream drops them before the graph is built). */
+export function withoutExcludedNotes<T extends Pick<GraphNote, "path">>(notes: T[], patterns: readonly string[]): T[] {
+  return patterns.length === 0 ? notes : notes.filter((n) => !isExcludedPath(n.path, patterns));
+}
+
 /** Whether a group's query claims a note. */
 export function groupMatches(query: string, note: Pick<GraphNote, "name" | "path" | "tags">): boolean {
   const q = query.trim().toLowerCase();

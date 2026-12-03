@@ -65,6 +65,8 @@ async function open(vaultChanges = {}) {
   await Storage.setItem(Storage.KEYS.VAULTS, [vault]);
   await Storage.setItem(Storage.KEYS.ACTIVE_VAULT, vault.id);
   await Storage.setItem(Storage.KEYS.SETUP_COMPLETE, true);
+  // The messages are checked in English, whatever language this computer uses.
+  await Storage.setItem(Storage.KEYS.SETTINGS, { language: 'en' });
   root = createRoot(container());
   await act(async () => { root.render(React.createElement(AppProvider, null, React.createElement(Probe))); });
   await settle();

@@ -47,10 +47,11 @@ import {
   recalcEdgesFor,
   STICKY_COLORS,
   stickyBackground,
+  subpathPage,
 } from "@noteriv/core/canvas-utils";
 import { splitFrontmatter } from "@noteriv/core/frontmatter-utils";
 import { CardChrome, cardColor } from "./CardChrome";
-import { edgeEndFields, folderNotice } from "./card-logic";
+import { edgeEndFields, folderNotice, isAttachmentRef } from "./card-logic";
 import { FileCard } from "./FileCard";
 import { LinkCard } from "./LinkCard";
 import { useImageUrl, useSeen } from "./media";
@@ -295,11 +296,20 @@ function DrawingNodeView({ node, selected, onPointerDown, onContextMenu }: {
   );
 }
 
-/** File picker overlay — sourced from the already-loaded vault index, not a filesystem scan. */
-function FilePicker({ notes, onSelect, onClose, labels }: {
-  notes: { noteId: string; name: string; path: string }[] | null;
+/** One entry of the file picker: what the card keeps, the name shown, and where the file is (empty for a web attachment). */
+interface PickerFile {
+  file: string;
+  name: string;
+  detail: string;
+}
+
+/** File picker overlay: every file of the vault where the host lists them, otherwise the notes. */
+function FilePicker({ files, allFiles, onSelect, onClose, labels }: {
+  files: PickerFile[] | null;
+  /** The list holds every kind of file, not only notes. */
+  allFiles: boolean;
   labels: CanvasLabels;
-  onSelect: (noteId: string) => void;
+  onSelect: (file: string) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -309,17 +319,17 @@ function FilePicker({ notes, onSelect, onClose, labels }: {
   useEffect(() => { inputRef.current?.focus(); }, []);
 
   const filtered = useMemo(() => {
-    if (!notes) return [];
-    if (!query) return notes;
+    if (!files) return [];
+    if (!query) return files;
     const q = query.toLowerCase();
-    return notes.filter((f) => f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q));
-  }, [notes, query]);
+    return files.filter((f) => f.name.toLowerCase().includes(q) || f.detail.toLowerCase().includes(q));
+  }, [files, query]);
   const active = Math.min(selectedIndex, Math.max(filtered.length - 1, 0));
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") { e.preventDefault(); setSelectedIndex(Math.min(active + 1, filtered.length - 1)); }
     else if (e.key === "ArrowUp") { e.preventDefault(); setSelectedIndex(Math.max(active - 1, 0)); }
-    else if (e.key === "Enter" && filtered[active]) { e.preventDefault(); onSelect(filtered[active].noteId); }
+    else if (e.key === "Enter" && filtered[active]) { e.preventDefault(); onSelect(filtered[active].file); }
     // Kept from the canvas's own Escape handler, which would also clear what is selected.
     else if (e.key === "Escape") { e.stopPropagation(); onClose(); }
   };
@@ -332,16 +342,18 @@ function FilePicker({ notes, onSelect, onClose, labels }: {
             <circle cx="7" cy="7" r="5" stroke="var(--text-muted)" strokeWidth="1.3" />
             <path d="M11 11l3 3" stroke="var(--text-muted)" strokeWidth="1.3" strokeLinecap="round" />
           </svg>
-          <input ref={inputRef} type="text" value={query} onChange={(e) => { setQuery(e.target.value); setSelectedIndex(0); }} onKeyDown={handleKeyDown} placeholder={labels.searchNotes} />
+          <input ref={inputRef} type="text" value={query} onChange={(e) => { setQuery(e.target.value); setSelectedIndex(0); }} onKeyDown={handleKeyDown} placeholder={allFiles ? labels.searchFiles : labels.searchNotes} />
         </div>
         <div className="canvas-file-picker-list">
           {filtered.slice(0, 50).map((f, i) => (
-            <button key={f.noteId} className={`canvas-file-picker-item${i === active ? " active" : ""}`} onClick={() => onSelect(f.noteId)}>
+            <button key={f.file} className={`canvas-file-picker-item${i === active ? " active" : ""}`} onClick={() => onSelect(f.file)}>
               <span>{f.name.replace(/\.(md|markdown)$/i, "")}</span>
-              <span className="file-path">{f.path}</span>
+              {f.detail && <span className="file-path">{f.detail}</span>}
             </button>
           ))}
-          {filtered.length === 0 && <div className="canvas-picker-empty">{notes === null ? labels.loading : labels.noMatchingNotes}</div>}
+          {filtered.length === 0 && (
+            <div className="canvas-picker-empty">{files === null ? labels.loading : allFiles ? labels.noMatchingFiles : labels.noMatchingNotes}</div>
+          )}
         </div>
       </div>
     </div>
@@ -619,16 +631,21 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
   // The viewport's size once it has been measured for real (not the initial default): fitting before frames wrong.
   const measuredRef = useRef<{ w: number; h: number } | null>(null);
 
-  const [filePickerNotes, setFilePickerNotes] = useState<{ noteId: string; name: string; path: string }[] | null>(null);
+  const [filePickerFiles, setFilePickerFiles] = useState<{ files: PickerFile[] | null; allFiles: boolean }>({ files: null, allFiles: false });
 
   useEffect(() => {
     if (!showFilePicker) return;
     let cancelled = false;
-    setFilePickerNotes(null);
-    void services
-      .notes()
-      .catch(() => [])
-      .then((notes) => !cancelled && setFilePickerNotes(notes.map((n) => ({ noteId: n.path, name: n.name, path: n.path }))));
+    setFilePickerFiles({ files: null, allFiles: false });
+    void (async () => {
+      // Every file where the vault lists them; the notes otherwise (or when listing them failed).
+      const all = services.files ? await services.files().catch(() => null) : null;
+      if (all) return { files: all.map((f) => ({ file: f.path, name: f.name, detail: isAttachmentRef(f.path) ? "" : f.path })), allFiles: true };
+      const notes = await services.notes().catch(() => []);
+      return { files: notes.map((n) => ({ file: n.path, name: n.name, detail: n.path })), allFiles: false };
+    })().then((picked) => {
+      if (!cancelled) setFilePickerFiles(picked);
+    });
     return () => {
       cancelled = true;
     };
@@ -923,7 +940,9 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     }
     if (!node.file) return;
     flush();
-    void services.openFile(node.file).then((opened) => {
+    // A PDF card narrowed to a page opens the PDF at that page, where the viewer can.
+    const page = fileCardKind(node.file) === "pdf" ? subpathPage(node.subpath) : undefined;
+    void (page ? services.openFile(node.file, { page }) : services.openFile(node.file)).then((opened) => {
       if (!opened) setNotice(labels.card.openFailed);
     });
   }, [canvasData.nodes, services, flush, labels]);
@@ -1189,10 +1208,10 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
     setContextMenu(null);
   }, [contextMenu, updateCanvas]);
 
-  const handleFilePickerSelect = useCallback((selectedNoteId: string) => {
+  const handleFilePickerSelect = useCallback((selectedFile: string) => {
     const cx = (-panX + viewportSize.w / 2) / zoom;
     const cy = (-panY + viewportSize.h / 2) / zoom;
-    const card = createFileNode(0, 0, selectedNoteId);
+    const card = createFileNode(0, 0, selectedFile);
     const node = { ...card, x: cx - card.width / 2, y: cy - card.height / 2 };
     updateCanvas((prev) => ({ ...prev, nodes: [...prev.nodes, node] }));
     setSelectedNodeIds(new Set([node.id]));
@@ -1567,7 +1586,15 @@ export function CanvasView({ content, onChange, services, labels }: CanvasViewPr
           onPick={handleHeadingPick} onClose={() => setHeadingMenu(null)} />
       )}
 
-      {showFilePicker && <FilePicker notes={filePickerNotes} labels={labels} onSelect={handleFilePickerSelect} onClose={() => setShowFilePicker(false)} />}
+      {showFilePicker && (
+        <FilePicker
+          files={filePickerFiles.files}
+          allFiles={filePickerFiles.allFiles}
+          labels={labels}
+          onSelect={handleFilePickerSelect}
+          onClose={() => setShowFilePicker(false)}
+        />
+      )}
       {showFolderPicker && <FolderPicker services={services} labels={labels} onSelect={handleFolderSelect} onClose={() => setShowFolderPicker(false)} />}
       {imagePicker && <ImagePicker services={services} labels={labels} onSelect={handleImagePickerSelect} onClose={() => setImagePicker(null)} />}
       {addressPrompt && (

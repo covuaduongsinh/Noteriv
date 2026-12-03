@@ -8,6 +8,7 @@
  */
 import { certificateFetch, ClientCertificateProblem, Fetch } from '@/lib/client-certificate';
 import { fetch } from '@/lib/http';
+import { t } from '@/lib/i18n';
 import { allows, enters, KEY_FILE, RemoteFile, safeRel, SyncFilter } from '@/lib/sync-plan';
 
 export interface WebDavConfig {
@@ -47,10 +48,10 @@ export function rootUrl(cfg: Pick<WebDavConfig, 'url' | 'remotePath'>): string {
   try {
     parsed = new URL(cfg.url.trim());
   } catch {
-    throw new Error('The server URL is not a valid address. It has to start with https://.');
+    throw new Error(t('phone.sync.error.badUrl'));
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('The server URL must start with https://.');
+    throw new Error(t('phone.sync.error.notHttps'));
   }
   // Anything after a "?" or "#" is not part of the folder's address. Cut from
   // the text rather than set on the object: not every URL the app can be
@@ -301,12 +302,34 @@ export function parsePropfind(xml: string): PropEntry[] {
 // Requests
 // ============================================================
 
-/** A message for a request the server turned down. `doing` reads like "Uploading". */
-export function explainStatus(status: number, doing: string): string {
-  if (status === 401) return 'The server rejected the username or password (HTTP 401).';
-  if (status === 403) return `${doing} was refused (HTTP 403). The account may not have permission.`;
-  if (status === 507) return 'The server is out of storage space (HTTP 507).';
-  return `${doing} failed: the server answered HTTP ${status}.`;
+/** What a request was for, so a refusal can name it in the app's language. */
+export type Step = 'upload' | 'download' | 'delete' | 'createFolder' | 'list' | 'checkUpload' | 'reachFolder';
+
+function stepName(step: Step): string {
+  switch (step) {
+    case 'upload':
+      return t('phone.sync.step.upload');
+    case 'download':
+      return t('phone.sync.step.download');
+    case 'delete':
+      return t('phone.sync.step.delete');
+    case 'createFolder':
+      return t('phone.sync.step.createFolder');
+    case 'list':
+      return t('phone.sync.step.list');
+    case 'checkUpload':
+      return t('phone.sync.step.checkUpload');
+    case 'reachFolder':
+      return t('phone.sync.step.reachFolder');
+  }
+}
+
+/** A message, in the app's language, for a request the server turned down. */
+export function explainStatus(status: number, step: Step): string {
+  if (status === 401) return t('phone.sync.error.rejectedLogin');
+  if (status === 403) return t('phone.sync.error.forbidden', { doing: stepName(step) });
+  if (status === 507) return t('phone.sync.error.noSpace');
+  return t('phone.sync.error.httpStatus', { doing: stepName(step), status });
 }
 
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -373,8 +396,8 @@ export class ServerMoved extends Error {
   constructor(status: number, location: string) {
     super(
       /^https?:\/\//i.test(location)
-        ? `The server sent the request on to another address (HTTP ${status}): ${location} Enter that address as the server URL.`
-        : `The server answered with a redirect (HTTP ${status}) instead of the folder. The server URL has to be the WebDAV address itself.`,
+        ? t('phone.sync.error.movedTo', { status, location })
+        : t('phone.sync.error.redirected', { status }),
     );
   }
 }
@@ -390,12 +413,12 @@ export class Unreachable extends Error {
   }
 }
 
-/** The server answered and turned the request down. `doing` reads like "Uploading". */
+/** The server answered and turned the request down. `status` is for code to compare; the message is for people. */
 export class Refused extends Error {
   status: number;
 
-  constructor(status: number, doing: string) {
-    super(explainStatus(status, doing));
+  constructor(status: number, step: Step) {
+    super(explainStatus(status, step));
     this.status = status;
   }
 }
@@ -447,10 +470,9 @@ async function send(
     if (error instanceof ServerMoved || error instanceof ClientCertificateProblem) throw error;
     const reason = error instanceof Error ? error.message : String(error);
     const timedOut = abort?.signal.aborted === true;
-    const plain = /^http:\/\//i.test(url)
-      ? ' The Android app does not make plain http:// connections: the address has to start with https://.'
-      : '';
-    throw new Unreachable(timedOut ? `The server did not answer in time.${plain}` : `Could not reach the server: ${reason}.${plain}`, timedOut);
+    const plain = /^http:\/\//i.test(url) ? ` ${t('phone.sync.error.plainHttp')}` : '';
+    const said = timedOut ? t('phone.sync.error.timedOut') : t('phone.sync.error.unreachable', { reason });
+    throw new Unreachable(`${said}${plain}`, timedOut);
   } finally {
     if (timer !== null) clearTimeout(timer);
   }
@@ -481,7 +503,7 @@ export async function mkcol(client: Client, url: string): Promise<void> {
   const { status } = await send(client, 'MKCOL', url);
   // 405: the folder is already there.
   if ((status >= 200 && status < 300) || status === 405) return;
-  throw new Refused(status, 'Creating a folder');
+  throw new Refused(status, 'createFolder');
 }
 
 /** Create the remote folder and every folder above it that the remote path names. */
@@ -505,7 +527,7 @@ export interface RemoteListing {
 /** Thrown by `listRemote` when the remote folder itself is not on the server. */
 export class RemoteFolderMissing extends Error {
   constructor() {
-    super('The remote folder was not found on the server (HTTP 404).');
+    super(t('phone.sync.error.remoteFolderMissing'));
   }
 }
 
@@ -525,9 +547,9 @@ export async function listRemote(client: Client, root: string, filter: SyncFilte
     const { status, entries } = await propfind(client, url, 1);
     if (status === 404) {
       if (dir === '') throw new RemoteFolderMissing();
-      throw new Error('A folder on the server disappeared while it was being listed, so nothing was synced.');
+      throw new Error(t('phone.sync.error.folderVanished'));
     }
-    if (status < 200 || status >= 300) throw new Refused(status, 'Listing the remote folder');
+    if (status < 200 || status >= 300) throw new Refused(status, 'list');
 
     const base = decodedPath(url);
     let matched = 0;
@@ -549,7 +571,7 @@ export async function listRemote(client: Client, root: string, filter: SyncFilte
       }
     }
     if (entries.length > 0 && matched === 0) {
-      throw new Error('The server listed a different folder than the one asked for, so nothing was synced.');
+      throw new Error(t('phone.sync.error.wrongFolder'));
     }
   }
   return { files, dirs, encrypted };
@@ -558,7 +580,7 @@ export async function listRemote(client: Client, root: string, filter: SyncFilte
 export async function statRemote(client: Client, root: string, rel: string): Promise<RemoteFile | null> {
   const { status, entries } = await propfind(client, fileUrl(root, rel), 0);
   if (status === 404) return null;
-  if (status < 200 || status >= 300) throw new Refused(status, 'Checking an uploaded file');
+  if (status < 200 || status >= 300) throw new Refused(status, 'checkUpload');
   return entries.length > 0 ? toRemoteFile(entries[0]) : null;
 }
 
@@ -582,12 +604,12 @@ export async function put(client: Client, url: string, bytes: Uint8Array, expect
   const { status } = await send(client, 'PUT', url, { headers, body: bytes, timeoutMs: TRANSFER_TIMEOUT_MS });
   if (status >= 200 && status < 300) return true;
   if (status === 412 && expect.kind !== 'anything') return false;
-  throw new Refused(status, 'Uploading');
+  throw new Refused(status, 'upload');
 }
 
 export async function get(client: Client, url: string): Promise<Uint8Array> {
   const answer = await send(client, 'GET', url, { want: 'bytes', timeoutMs: TRANSFER_TIMEOUT_MS });
-  if (answer.status < 200 || answer.status >= 300) throw new Refused(answer.status, 'Downloading');
+  if (answer.status < 200 || answer.status >= 300) throw new Refused(answer.status, 'download');
   return answer.bytes;
 }
 
@@ -595,5 +617,5 @@ export async function remove(client: Client, url: string): Promise<void> {
   const { status } = await send(client, 'DELETE', url);
   // 404: it is already gone, which is what was wanted.
   if ((status >= 200 && status < 300) || status === 404) return;
-  throw new Refused(status, 'Deleting');
+  throw new Refused(status, 'delete');
 }

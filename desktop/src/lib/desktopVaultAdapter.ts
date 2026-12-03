@@ -1,5 +1,7 @@
 import { findBacklinks } from "@noteriv/core/wiki-link-utils";
+import type { PluginHostVaultAdapter } from "@noteriv/ui/plugins";
 import { getSnapshots, loadSnapshot } from "./file-recovery";
+import { excludedPatterns } from "./vault-prefs";
 import {
   backlinksFromWikiScan,
   baseName,
@@ -28,7 +30,7 @@ const IMAGE_MIME: Record<string, string> = {
   avif: "image/avif",
 };
 
-export function createDesktopVaultAdapter(vaultPath: string): VaultAdapter {
+export function createDesktopVaultAdapter(vaultPath: string): VaultAdapter & PluginHostVaultAdapter {
   const api = () => window.electronAPI;
   // Ids must match what listAllFiles reports, so build paths with the separator the vault path itself uses.
   const sep = vaultPath.includes("\\") ? "\\" : "/";
@@ -275,6 +277,18 @@ export function createDesktopVaultAdapter(vaultPath: string): VaultAdapter {
 
     watch(onChange) {
       return api().onVaultChanged((filePath) => onChange(filePath));
+    },
+
+    // Plugins (`vault.listFiles`): every file of the vault folder, notes and attachments alike, as vault paths (dot
+    // folders and node_modules skipped by the backend). The listing carries no sizes.
+    async listFiles() {
+      const files = (await api().listVaultFiles?.(vaultPath).catch(() => null)) ?? [];
+      return files.map((path) => ({ path, name: baseName(path) }));
+    },
+
+    // Plugins (`vault.excludedPatterns`): the "Excluded files" setting, as the app last loaded it (vault-prefs).
+    async excludedPatterns() {
+      return excludedPatterns();
     },
   };
 }
