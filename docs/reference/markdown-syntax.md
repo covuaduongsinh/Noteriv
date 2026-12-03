@@ -134,7 +134,7 @@ KaTeX supports a wide range of LaTeX commands including fractions (`\frac`), int
 [a neighbour](./Other.md)
 ```
 
-In the desktop app (after 2.4.13), a markdown link whose address is a path opens that note or file. The path is looked for from the top of the vault and then from the folder of the note the link is in; `./` and `../` start at the note's folder, and `/` at the top of the vault. See [Markdown Links](/features/wiki-links#markdown-links).
+In the desktop app, a markdown link whose address is a path opens that note or file. The path is looked for from the top of the vault and then from the folder of the note the link is in; `./` and `../` start at the note's folder, and `/` at the top of the vault.
 
 ### Wiki-Links
 
@@ -166,7 +166,7 @@ An embed on a line of its own shows the other note's content in a box at that pl
 ![[paper.pdf#page=3]]
 ```
 
-In the desktop app, a sound or video file is shown as a player, and a PDF is shown as a card that opens the file, at the page given. See [Embedding](/features/wiki-links#embedding-with).
+A sound file is shown as a player. A video or a PDF embed is not drawn in the note: it stays a link. See [Embedding](/features/wiki-links#embedding-with).
 
 ### Links to Files
 
@@ -175,7 +175,7 @@ In the desktop app, a sound or video file is shown as a player, and a PDF is sho
 [[paper.pdf#page=3]]
 ```
 
-In the desktop app, a wiki-link with a file ending opens that file. For a PDF, `#page=` and a number opens it at that page. See [Links to Other Files](/features/wiki-links#links-to-other-files).
+In the desktop app, a wiki-link with a file ending opens that file. For a PDF, `#page=` and a number opens it at that page. See [PDF Viewer](/views/pdf-viewer).
 
 ---
 
@@ -275,7 +275,7 @@ See [Callouts](./callouts.md) for all 14 types with their icons and colors.
 > This content is visible but can be collapsed.
 ```
 
-Use `-` after the type for initially collapsed, `+` for initially expanded. The arrow in the callout's header folds and opens it (after 3.0.0). See [Collapsible Callouts](./callouts.md#collapsible-callouts).
+Use `-` after the type for initially collapsed, `+` for initially expanded. The arrow in the callout's header folds and opens it. See [Collapsible Callouts](./callouts.md#collapsible-callouts).
 
 ---
 
@@ -520,7 +520,7 @@ of several lines.
 %%
 ```
 
-Text between `%%` marks is a comment. In the desktop app it is dimmed in live mode, hidden in view mode, and left out of published pages and PDFs. A block comment starts and ends with a line that holds only `%%`. See [Comments](/editor/comments).
+Text between `%%` marks is a comment. It is dimmed in live mode, hidden in view mode, and left out of published pages and PDFs. A block comment starts and ends with a line that holds only `%%`. See [Comments](/editor/comments).
 
 ---
 
@@ -532,7 +532,7 @@ tag:#work task-todo:call
 ```
 ````
 
-In the desktop app, a code block with the language `query` runs its text as a vault search and shows the matching notes and lines in place. See [Search Results in a Note](/features/search#search-results-in-a-note) for what it shows and [Search Queries](/features/search#search-queries) for the query language.
+Search results in a note are not in this edition yet: a code block with the language `query` is shown as ordinary code. Run the query in [Vault Search](/features/search#vault-search) instead.
 
 ---
 

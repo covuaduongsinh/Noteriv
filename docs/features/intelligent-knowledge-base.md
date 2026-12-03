@@ -7,6 +7,8 @@ order: 17
 
 Noteriv's knowledge ingestion flow turns source material into a reviewable Markdown proposal. Notes remain ordinary files in your vault, and nothing is written until you approve the proposed change.
 
+> **Desktop app only.** The web app has no knowledge ingestion.
+
 ## Ingesting Knowledge
 
 Open the command palette with `Ctrl+Shift+P` and run **Knowledge: Ingest Source**. You can paste text or Markdown, provide a source title, choose a destination vault and folder, and add an optional processing instruction.

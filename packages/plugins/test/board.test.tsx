@@ -75,4 +75,36 @@ describe("board plugin", () => {
     expect(el.textContent).toBe("");
     el.remove();
   });
+
+  it("asks in the app language before deleting a card that has lines the board does not show", async () => {
+    const { api, raw } = fakeApi(); // web: Vietnamese
+    await board.onload(api);
+    const view = raw.ui.registerFileView.mock.calls[0][0] as FileView;
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const setContent = vi.fn();
+    let inst!: FileViewInstance | void;
+    await act(async () => {
+      inst = view.mount(el, { path: "B.board.md", content: "## Todo\n\n- [ ] first\n  - sub one\n  - sub two\n", setContent });
+    });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    // The first × deletes the column, the last one the card.
+    const dels = [...el.querySelectorAll("button")].filter((b) => b.textContent === "×");
+    expect(dels.length).toBe(2);
+    await act(async () => dels[0].click());
+    expect(confirmSpy).toHaveBeenLastCalledWith(
+      "Xoá cột \"Todo\" cùng 1 thẻ của nó? 2 dòng mà board không hiện cũng sẽ bị xoá theo.",
+    );
+    await act(async () => dels[1].click());
+    expect(confirmSpy).toHaveBeenLastCalledWith(
+      "Xoá thẻ \"first\"? 2 dòng nằm dưới thẻ này mà board không hiện cũng sẽ bị xoá theo.",
+    );
+    expect(setContent).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+    await act(async () => {
+      inst!.destroy!();
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    el.remove();
+  });
 });

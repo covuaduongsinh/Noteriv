@@ -254,31 +254,3 @@ export function plan(
   }
   return actions;
 }
-
-/**
- * "Folder/Note.md" becomes "Folder/Note (conflict 2026-11-12 14-30-05).md",
- * with a number added if that name is taken too.
- */
-export function conflictRel(rel: string, stamp: string, taken: (candidate: string) => boolean): string {
-  const slash = rel.lastIndexOf('/');
-  const dir = rel.slice(0, slash + 1);
-  const name = rel.slice(slash + 1);
-  const dot = name.lastIndexOf('.');
-  const stem = dot > 0 ? name.slice(0, dot) : name;
-  const ext = dot > 0 ? name.slice(dot) : '';
-
-  let candidate = `${dir}${stem} (conflict ${stamp})${ext}`;
-  for (let n = 2; taken(candidate); n++) {
-    candidate = `${dir}${stem} (conflict ${stamp} ${n})${ext}`;
-  }
-  return candidate;
-}
-
-/** The time a conflict copy is named after: "2026-11-12 14-30-05", in the phone's own time zone. */
-export function conflictStamp(now: Date): string {
-  const two = (n: number) => String(n).padStart(2, '0');
-  return (
-    `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ` +
-    `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`
-  );
-}

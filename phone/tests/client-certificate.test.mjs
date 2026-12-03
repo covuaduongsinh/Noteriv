@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
 import * as Certificates from '@/lib/client-certificate';
+import { applyLanguage } from '@/lib/i18n';
 import { vaultFileUri } from '@/lib/sync-state';
 import { buildClient } from '@/lib/webdav-client';
 import * as WebDav from '@/lib/webdav-sync';
@@ -19,6 +20,9 @@ import { fakeWebDav } from './fake-webdav.mjs';
 import { phone, reset as resetPhone, SHOWN } from './fakes/client-certificate-native.mjs';
 import * as FS from './fakes/file-system.mjs';
 import * as Storage from './fakes/storage.mjs';
+
+// The messages below are checked in English, whatever language the computer running the tests is set to.
+applyLanguage('en');
 
 const VAULT = 'file:///data/vaults/a/';
 const ALIAS = 'maya-phone';
@@ -179,11 +183,18 @@ test('a vault hands its certificate to sync, and a vault without one hands none'
 test('a server that hangs up for want of a certificate is named as such', async () => {
   android({ installed: false });
   write('note.md', 'hello');
-  assert.equal(await message(() => sync()), Certificates.NONE_CHOSEN);
-  assert.match(Certificates.NONE_CHOSEN, /asks for a client certificate.*none is chosen.*Settings > WebDAV Sync > Client certificate/);
+  assert.equal(await message(() => sync()), Certificates.noneChosenMessage());
+  assert.match(Certificates.noneChosenMessage(), /asks for a client certificate.*none is chosen.*Settings > WebDAV Sync > Client certificate/);
+  // In Vietnamese the way there is named as the Vietnamese Settings screen names it.
+  applyLanguage('vi');
+  try {
+    assert.match(Certificates.noneChosenMessage(), /chứng chỉ client.*Cài đặt > Đồng bộ WebDAV > Chứng chỉ client\.$/);
+  } finally {
+    applyLanguage('en');
+  }
   // It was asked once, at the vault's own address.
   assert.deepEqual(phone.probes, ['dav.example:443']);
-  assert.equal(await message(() => WebDav.testConnection(cfg())), Certificates.NONE_CHOSEN);
+  assert.equal(await message(() => WebDav.testConnection(cfg())), Certificates.noneChosenMessage());
 });
 
 test('a server that answers 400 for want of a certificate is named as such', async () => {

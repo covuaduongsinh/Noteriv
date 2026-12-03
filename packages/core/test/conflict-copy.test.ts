@@ -22,10 +22,21 @@ describe("parseConflictCopy", () => {
     expect(parseConflictCopy("attachments/pic (conflict 2026-10-17 0153).png")?.originalPath).toBe("attachments/pic.png");
   });
 
+  it("still reads the older WebDAV form, to the second", () => {
+    expect(parseConflictCopy("Daily/Note (conflict 2026-11-21 14-30-05).md")).toEqual({
+      originalPath: "Daily/Note.md",
+      stamp: "2026-11-21 14:30",
+    });
+    expect(parseConflictCopy("Note (conflict 2026-11-21 14-30-05 2).md")?.originalPath).toBe("Note.md");
+    expect(parseConflictCopy("noext (conflict 2026-11-21 14-30-05)")?.originalPath).toBe("noext");
+  });
+
   it("ignores ordinary notes and look-alikes", () => {
     expect(parseConflictCopy("a.md")).toBeNull();
     expect(parseConflictCopy("a (conflict).md")).toBeNull();
     expect(parseConflictCopy("a (conflict 2026-10-17).md")).toBeNull();
+    expect(parseConflictCopy("a (conflict 2026-10-17 14-30).md")).toBeNull();
+    expect(parseConflictCopy("a (conflict 2026-10-17 1430-05).md")).toBeNull();
     expect(isConflictCopy("notes/a (conflict 2026-10-17 0153).md")).toBe(true);
     expect(isConflictCopy("notes/a.md")).toBe(false);
   });

@@ -16,14 +16,14 @@
  * The record of the last sync lives outside the vault, so it is never synced
  * itself: a record from another device would describe the wrong files.
  */
-import { ensureUsable, NONE_CHOSEN, serverAsks, supported as certificatesSupported } from '@/lib/client-certificate';
+import { conflictCopyPath } from '@noteriv/core/conflict-copy';
+import { ensureUsable, noneChosenMessage, serverAsks, supported as certificatesSupported } from '@/lib/client-certificate';
 import * as FS from '@/lib/file-system';
+import { t } from '@/lib/i18n';
 import { getItem, KEYS } from '@/lib/storage';
 import {
   Action,
   allows,
-  conflictRel,
-  conflictStamp,
   DEFAULT_FILTER,
   enters,
   FileRecord,
@@ -73,9 +73,6 @@ const SAVE_EVERY = 20;
  * then takes the note's place. No kind of synced file has this ending.
  */
 const PART_ENDING = '.noteriv-part';
-
-const ENCRYPTED_FOLDER =
-  'This remote folder is encrypted. The phone app cannot read an encrypted folder yet, so nothing was synced.';
 
 /** A note that had changed on both sides, and where the version that did not keep its name went. */
 export interface ConflictCopy {
@@ -438,10 +435,9 @@ class Run {
       return;
     }
 
-    const stamp = conflictStamp(new Date());
-    const copyRel = conflictRel(
+    // Named as git sync, the web app and the server name theirs, so every app recognises it as a conflict copy.
+    const copyRel = conflictCopyPath(
       rel,
-      stamp,
       (candidate) => FS.fileExists(vaultFileUri(this.vaultPath, candidate)) || this.remote.has(candidate),
     );
     const losingBytes = serverIsNewer ? local.bytes : remoteBytes;
@@ -520,11 +516,11 @@ async function aboutCertificate(cfg: WebDavConfig, error: unknown): Promise<unkn
   if (cfg.clientCertificate) {
     // It was shown and the server still answered the way it does to a certificate it does not like.
     return error instanceof Refused && error.status !== 403
-      ? new Error(`${error.message} The server may not accept the client certificate "${cfg.clientCertificate}".`)
+      ? new Error(`${error.message} ${t('phone.webdav.certificateMayNotAccept', { name: cfg.clientCertificate })}`)
       : error;
   }
   if (!(await serverAsks(cfg.url))) return error;
-  return new Error(error instanceof Refused ? `${error.message} ${NONE_CHOSEN}` : NONE_CHOSEN);
+  return new Error(error instanceof Refused ? `${error.message} ${noneChosenMessage()}` : noneChosenMessage());
 }
 
 /** Runs `work` for a vault, with the vault's certificate checked first and named in a failure it caused. */
@@ -570,7 +566,7 @@ async function syncOnce(vaultPath: string, cfg: WebDavConfig, recordUri: string,
     listing = await listRemote(client, root, filter);
   }
   // Before any note is looked at: is this a folder the phone cannot read?
-  if (listing.encrypted) throw new Error(ENCRYPTED_FOLDER);
+  if (listing.encrypted) throw new Error(t('phone.webdav.encryptedFolder'));
 
   const local = listLocal(vaultPath, filter);
   const remoteId = `${root}\n${cfg.username}`;
@@ -629,7 +625,7 @@ async function testOnce(cfg: WebDavConfig): Promise<void> {
   if (first.status >= 200 && first.status < 300) {
     const base = decodedPath(url);
     const encrypted = first.entries.some((entry) => !entry.isDir && relUnder(entry.path, base) === KEY_FILE);
-    if (encrypted) throw new Error(ENCRYPTED_FOLDER);
+    if (encrypted) throw new Error(t('phone.webdav.encryptedFolder'));
     return;
   }
   if (first.status !== 404) throw new Refused(first.status, 'Reaching the remote folder');
@@ -681,17 +677,14 @@ export function vaultSharingFolder(vaults: Vault[], vaultId: string, cfg: Pick<W
   return null;
 }
 
-/** One line for the settings screen about what a sync did. */
+/** One line for the settings screen about what a sync did, in the app's language. */
 export function describeOutcome(outcome: Outcome): string {
   const parts: string[] = [];
-  if (outcome.pushed > 0) parts.push(`${outcome.pushed} uploaded`);
-  if (outcome.pulled > 0) parts.push(`${outcome.pulled} downloaded`);
-  if (outcome.deleted > 0) parts.push(`${outcome.deleted} deleted`);
-  if (outcome.conflicts > 0) {
-    parts.push(outcome.conflicts === 1 ? '1 conflict copy kept' : `${outcome.conflicts} conflict copies kept`);
-  }
-  const done = parts.length > 0 ? `Synced: ${parts.join(', ')}` : 'Up to date';
+  if (outcome.pushed > 0) parts.push(t('phone.webdav.outcome.uploaded', { count: outcome.pushed }));
+  if (outcome.pulled > 0) parts.push(t('phone.webdav.outcome.downloaded', { count: outcome.pulled }));
+  if (outcome.deleted > 0) parts.push(t('phone.webdav.outcome.deleted', { count: outcome.deleted }));
+  if (outcome.conflicts > 0) parts.push(t('phone.webdav.outcome.conflictCopies', { count: outcome.conflicts }));
+  const done = parts.length > 0 ? t('phone.webdav.outcome.synced', { parts: parts.join(', ') }) : t('phone.webdav.outcome.upToDate');
   if (outcome.errors.length === 0) return done;
-  const count = outcome.errors.length === 1 ? '1 file could not be synced' : `${outcome.errors.length} files could not be synced`;
-  return `${done}. ${count}: ${outcome.errors[0]}`;
+  return t('phone.webdav.outcome.withErrors', { done, count: outcome.errors.length, first: outcome.errors[0] });
 }

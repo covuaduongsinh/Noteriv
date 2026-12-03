@@ -9,7 +9,7 @@ The web page reader shows a web page inside Noteriv as an article: its text, hea
 
 It is a reader, not a browser. Noteriv fetches the page's HTML as text, picks the readable article out of it, and shows only that. The page itself is never run. Its scripts, forms, frames and styling do not reach the app's window, so you cannot sign in to a site, fill in a form, play a video or use a web app in the reader. For those, use **Open in browser**.
 
-The reader is in the desktop app and was added after 2.4.13. Versions up to 2.4.13 do not have it.
+> **Desktop app only.** The web app cannot fetch other sites' pages, so it has no reader.
 
 ## Opening the Reader
 
@@ -147,7 +147,7 @@ A picture the page holds as data inside its own HTML is shown without any reques
 | To another web page | Opens that page in the reader. If the address names a place on the page, the reader scrolls to it |
 | To a place on the page that is open | Scrolls there. Nothing happens when that place is in a part of the page that was left out |
 | To another web page, with the middle button or with `Ctrl`, `Cmd` or `Shift` held | Opens that page in your browser |
-| A mail or phone link | Opens your mail program or your phone app (after 3.0.0). In 3.0.0 the click did nothing |
+| A mail or phone link | Opens your mail program or your phone app |
 
 ## Where the Reader Lives
 
@@ -183,7 +183,7 @@ The note goes where the [New notes go](./file-settings.md#where-new-notes-go) se
 | New notes go | The page is saved |
 |---|---|
 | At the top of the vault | In the vault folder itself |
-| Beside the open note | In the folder of the note the reader is shown over (after 3.0.0). With no note open, at the top of the vault. In 3.0.0 the page was always saved at the top of the vault |
+| Beside the open note | In the folder of the note the reader is shown over. With no note open, at the top of the vault |
 | In a folder I choose | In the folder named in **Folder for new notes**. The folder is created if it does not exist. If the box is empty, at the top of the vault |
 
 ### The Name of the Note

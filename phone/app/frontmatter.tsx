@@ -23,7 +23,6 @@ import {
 } from '@/lib/properties';
 import { applyRows, newRow, toRows, type PropertyRow } from '@/lib/property-edits';
 import { useT } from '@/lib/i18n';
-import { tOr } from '@noteriv/ui/i18n';
 
 const COMMON_PROPERTIES = [
   'title',
@@ -116,12 +115,9 @@ export default function FrontmatterScreen() {
       <SafeAreaView style={styles.container}>
         <View style={styles.empty}>
           <Ionicons name="alert-circle-outline" size={48} color={colors.textMuted} />
-          <Text style={styles.emptyTitle}>{tOr('phone.frontmatter.unreadableTitle', 'Properties cannot be read')}</Text>
+          <Text style={styles.emptyTitle}>{t('phone.frontmatter.unreadableTitle')}</Text>
           <Text style={styles.emptySubtitle}>
-            {tOr(
-              'phone.frontmatter.unreadableMessage',
-              "The block at the top of this note is not valid YAML, so it is left as it is. Fix it in the note's text."
-            )}
+            {t('phone.frontmatter.unreadableMessage')}
           </Text>
         </View>
       </SafeAreaView>
@@ -192,7 +188,7 @@ export default function FrontmatterScreen() {
               </View>
               {!prop.editable && (
                 <Text style={styles.lockedHint}>
-                  {tOr('phone.frontmatter.lockedHint', "Too long for one line here. Edit it in the note's text.")}
+                  {t('phone.frontmatter.lockedHint')}
                 </Text>
               )}
             </View>

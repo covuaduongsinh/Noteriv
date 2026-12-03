@@ -13,7 +13,6 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/context/ThemeContext';
 import { useT } from '@/lib/i18n';
-import { tOr } from '@noteriv/ui/i18n';
 import {
   parseBoard,
   serializeBoard,
@@ -36,15 +35,6 @@ interface BoardViewProps {
 }
 
 const COL_WIDTH = Dimensions.get('window').width * 0.7;
-
-/**
- * "1 line that the board does not show will be removed with it.", for the delete questions. English until the
- * catalogs have `phone.boardView.hiddenLines`.
- */
-function hiddenLinesLabel(count: number): string {
-  const fallback = `${count} ${count === 1 ? 'line' : 'lines'} that the board does not show will be removed with it.`;
-  return tOr('phone.boardView.hiddenLines', fallback, { count });
-}
 
 export default function BoardView({ content, onChange }: BoardViewProps) {
   const t = useT();
@@ -85,7 +75,7 @@ export default function BoardView({ content, onChange }: BoardViewProps) {
     const card = board.columns.find((c) => c.id === colId)?.cards.find((c) => c.id === cardId);
     const hidden = card ? hiddenLineCount(card) : 0;
     const msg = hidden > 0
-      ? `${t('phone.boardView.deleteCardMessage')} ${hiddenLinesLabel(hidden)}`
+      ? `${t('phone.boardView.deleteCardMessage')} ${t('phone.boardView.hiddenLines', { count: hidden })}`
       : t('phone.boardView.deleteCardMessage');
     Alert.alert(t('phone.boardView.deleteCardTitle'), msg, [
       { text: t('phone.boardView.cancel'), style: 'cancel' },
@@ -135,7 +125,7 @@ export default function BoardView({ content, onChange }: BoardViewProps) {
     const base = col.cards.length > 0
       ? t('phone.boardView.deleteColumnWithCards', { title: col.title, count: col.cards.length })
       : t('phone.boardView.deleteColumnMessage', { title: col.title });
-    const msg = hidden > 0 ? `${base} ${hiddenLinesLabel(hidden)}` : base;
+    const msg = hidden > 0 ? `${base} ${t('phone.boardView.hiddenLines', { count: hidden })}` : base;
     Alert.alert(t('phone.boardView.deleteColumnTitle'), msg, [
       { text: t('phone.boardView.cancel'), style: 'cancel' },
       { text: t('phone.boardView.delete'), style: 'destructive', onPress: () => emit(removeColumn(board, colId)) },

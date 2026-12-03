@@ -5,7 +5,9 @@ order: 6
 
 # Command Line and Links
 
-Noteriv can be driven from a terminal with the `noteriv` command, and from other programs with `noteriv://` links. A command or a link can open a note, create one, or show a search in the app's window. Other commands print notes, search results and tags in the terminal, with no window at all. Both belong to the desktop app and are newer than version 2.4.13.
+Noteriv can be driven from a terminal with the `noteriv` command, and from other programs with `noteriv://` links. A command or a link can open a note, create one, or show a search in the app's window. Other commands print notes, search results and tags in the terminal, with no window at all.
+
+> **Desktop app only.** The web app has no command line and does not handle `noteriv://` links. There are no published installers for this edition yet: when you build the desktop app yourself (see [Desktop App](../desktop.md#installing)), put the `noteriv` program on your `PATH` to use the command.
 
 ## How It Works
 
@@ -285,7 +287,7 @@ Searches the notes and prints the result. With `--open`, it shows the search in 
 | `--json` | Print the result as JSON |
 | `--open` | Show the search in Noteriv instead of printing it |
 
-The query is written as in the app's search: see [Search Queries](../features/search.md#search-queries). It is one argument, so put a query with spaces in quotes. A query that starts with a dash goes after `--`.
+The query is written as in the app's search: see [Vault Search](../features/search.md#vault-search). It is one argument, so put a query with spaces in quotes. A query that starts with a dash goes after `--`.
 
 Each matching line is printed as `path:line: text`. A note that matches by its name, a tag or a property, with no line to show, is printed as its path alone.
 
@@ -303,8 +305,8 @@ How the search works:
 - Notes are printed in the order of their paths.
 - Case is ignored, unless the query uses `match-case:`.
 - Only notes are searched, and notes in hidden folders are left out. The [Excluded files](../features/file-settings.md#excluded-files) setting is not applied: the command searches every note.
-- At most 500 notes are printed, and 30 matching lines for each note. A line longer than 400 characters is cut off. `--limit` can ask for more than 500 notes (after 3.0.0).
-- The notes that are printed are the first ones in the order of their paths (after 3.0.0). In 3.0.0, when more than 500 notes matched, the 500 were picked by note name before they were put in path order, so `--limit` could print a note that was not the first, and never more than 500.
+- At most 500 notes are printed, and 30 matching lines for each note. A line longer than 400 characters is cut off. `--limit` can ask for more than 500 notes.
+- The notes that are printed are the first ones in the order of their paths.
 - When something is left out, a message on standard error says so, and the exit code is still `0`. These messages are not printed with `--json`:
 
   ```text

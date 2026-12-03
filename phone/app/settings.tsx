@@ -28,7 +28,6 @@ import { getInstalledPlugins, getEnabledPluginIds } from '@/lib/plugins';
 import { useCorePlugins } from '@/context/CorePluginsContext';
 import { CORE_PLUGINS } from '@/lib/core-plugins';
 import { useT, t as translate } from '@/lib/i18n';
-import { tOr } from '@noteriv/ui/i18n';
 import {
   CommunityThemeEntry,
   fetchCommunityThemes,
@@ -101,7 +100,12 @@ export default function SettingsScreen() {
   const [davPath, setDavPath] = useState('/Noteriv');
   const [davBusy, setDavBusy] = useState(false);
   const [davError, setDavError] = useState<string | null>(null);
-  const [davStatus, setDavStatus] = useState<string | null>(null);
+  // The last WebDAV sync's message, and whether it reports a failure (shown in red).
+  const [davStatus, setDavStatusState] = useState<{ text: string; error: boolean } | null>(null);
+  const setDavStatus = (text: string | null, error = false) => setDavStatusState(text === null ? null : { text, error });
+  const davFailed = (err: unknown) =>
+    setDavStatus(t('phone.settings.syncFailed', { error: err instanceof Error ? err.message : String(err) }), true);
+  const davOutcome = (outcome: WebDav.Outcome) => setDavStatus(WebDav.describeOutcome(outcome), outcome.errors.length > 0);
   const [davLastSync, setDavLastSync] = useState<string | null>(null);
   // The client certificate picked in the form, before the vault is connected. Android only.
   const [davCertificate, setDavCertificate] = useState<string | null>(null);
@@ -281,7 +285,7 @@ export default function SettingsScreen() {
     try {
       const other = WebDav.vaultSharingFolder(vaults, vault.id, cfg);
       if (other) {
-        setDavError(`The vault "${other}" already syncs with this folder. Two vaults in one folder would be mixed into each other: choose another remote folder.`);
+        setDavError(t('phone.webdav.sharedFolder', { name: other }));
         return;
       }
       // Ask the server first: details that cannot work are not saved, and the
@@ -301,10 +305,10 @@ export default function SettingsScreen() {
       try {
         const outcome = await syncWebDav({ ...vault, webdav }, cfg);
         setDavLastSync(new Date().toLocaleTimeString());
-        setDavStatus(WebDav.describeOutcome(outcome));
+        davOutcome(outcome);
         refreshFiles();
       } catch (err) {
-        setDavStatus(`Sync failed: ${err instanceof Error ? err.message : String(err)}`);
+        davFailed(err);
       }
       // From here on the vault syncs by itself.
       await refreshVaults();
@@ -313,7 +317,7 @@ export default function SettingsScreen() {
     } finally {
       setDavBusy(false);
     }
-  }, [vault, vaults, davUrl, davUser, davPassword, davPath, davCertificate, syncWebDav, refreshFiles, refreshVaults]);
+  }, [vault, vaults, davUrl, davUser, davPassword, davPath, davCertificate, syncWebDav, refreshFiles, refreshVaults, t]);
 
   /** The form's "Client certificate" row: open the phone's list of installed certificates. */
   const handlePickFormCertificate = useCallback(async () => {
@@ -323,12 +327,12 @@ export default function SettingsScreen() {
       if (picked) {
         setDavCertificate(picked);
       } else if (!davCertificate) {
-        setDavError('No certificate was chosen. If the list was empty, install the certificate first in the phone\'s settings: Security > Encryption & credentials > Install a certificate > VPN & app user certificate.');
+        setDavError(t('phone.webdav.noCertificateChosen'));
       }
     } catch (err) {
       setDavError(err instanceof Error ? err.message : String(err));
     }
-  }, [davUrl, davCertificate]);
+  }, [davUrl, davCertificate, t]);
 
   /** Change or remove the certificate of a vault that is already connected, and try it at once. */
   const applyVaultCertificate = useCallback(async (alias: string | null) => {
@@ -348,14 +352,14 @@ export default function SettingsScreen() {
       // So the line under the address says straight away whether the server accepts it.
       const outcome = await syncWebDav(target, cfg);
       setDavLastSync(new Date().toLocaleTimeString());
-      setDavStatus(WebDav.describeOutcome(outcome));
+      davOutcome(outcome);
       refreshFiles();
     } catch (err) {
-      setDavStatus(`Sync failed: ${err instanceof Error ? err.message : String(err)}`);
+      davFailed(err);
     } finally {
       setDavBusy(false);
     }
-  }, [vault, syncWebDav, refreshFiles, refreshVaults]);
+  }, [vault, syncWebDav, refreshFiles, refreshVaults, t]);
 
   const handleVaultCertificate = useCallback(async () => {
     if (!vault?.webdav) return;
@@ -366,22 +370,22 @@ export default function SettingsScreen() {
         if (picked) {
           await applyVaultCertificate(picked);
         } else if (!current) {
-          setDavStatus('No certificate was chosen. If the list was empty, install the certificate first in the phone\'s settings: Security > Encryption & credentials > Install a certificate > VPN & app user certificate.');
+          setDavStatus(t('phone.webdav.noCertificateChosen'), true);
         }
       } catch (err) {
-        setDavStatus(`Sync failed: ${err instanceof Error ? err.message : String(err)}`);
+        davFailed(err);
       }
     };
     if (!current) {
       await pick();
       return;
     }
-    Alert.alert('Client certificate', `This vault shows the certificate "${current}" to its WebDAV server.`, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => { applyVaultCertificate(null); } },
-      { text: 'Choose another', onPress: () => { pick(); } },
+    Alert.alert(t('phone.webdav.clientCertificate'), t('phone.webdav.certificateShown', { name: current }), [
+      { text: t('phone.settings.cancel'), style: 'cancel' },
+      { text: t('phone.webdav.remove'), style: 'destructive', onPress: () => { applyVaultCertificate(null); } },
+      { text: t('phone.webdav.chooseAnother'), onPress: () => { pick(); } },
     ]);
-  }, [vault, applyVaultCertificate]);
+  }, [vault, applyVaultCertificate, t]);
 
   const handleWebDavSyncNow = useCallback(async () => {
     if (!vault?.webdav) return;
@@ -390,26 +394,26 @@ export default function SettingsScreen() {
     try {
       const cfg = await WebDav.vaultConfig(vault);
       if (!cfg) {
-        setDavStatus('Sync failed: the password for this server is no longer stored. Disconnect and connect again.');
+        setDavStatus(t('phone.settings.syncFailed', { error: t('phone.webdav.passwordGone') }), true);
         return;
       }
       const outcome = await syncWebDav(vault, cfg);
       setDavLastSync(new Date().toLocaleTimeString());
-      setDavStatus(WebDav.describeOutcome(outcome));
+      davOutcome(outcome);
       refreshFiles();
     } catch (err) {
-      setDavStatus(`Sync failed: ${err instanceof Error ? err.message : String(err)}`);
+      davFailed(err);
     } finally {
       setDavBusy(false);
     }
-  }, [vault, syncWebDav, refreshFiles]);
+  }, [vault, syncWebDav, refreshFiles, t]);
 
   const handleDisconnectWebDav = useCallback(() => {
     if (!vault) return;
-    Alert.alert('Disconnect WebDAV', 'Stop syncing this vault with the server? Your notes stay on the phone and on the server.', [
-      { text: 'Cancel', style: 'cancel' },
+    Alert.alert(t('phone.webdav.disconnectTitle'), t('phone.webdav.disconnectMessage'), [
+      { text: t('phone.settings.cancel'), style: 'cancel' },
       {
-        text: 'Disconnect',
+        text: t('phone.settings.disconnect'),
         style: 'destructive',
         onPress: async () => {
           const { updateVault } = await import('@/lib/vault');
@@ -423,7 +427,7 @@ export default function SettingsScreen() {
         },
       },
     ]);
-  }, [vault, refreshVaults]);
+  }, [vault, refreshVaults, t]);
 
   const handleFreshClone = useCallback(async () => {
     if (!vault || !ghToken || !vault.gitRemote) return;
@@ -1057,14 +1061,8 @@ export default function SettingsScreen() {
             <View style={s.customRemoteForm}>
               <Text style={[s.modalHint, { color: colors.textMuted }]}>
                 {providerInput === 'gitlab'
-                  ? tOr(
-                      'phone.settings.customRemoteHintGitlab',
-                      'For GitLab, enter the HTTPS clone URL and an access token with the "api" scope. A token with only read_repository and write_repository will not work here. A project or group access token also needs the Maintainer role (Developer if the branch is not protected).'
-                    )
-                  : tOr(
-                      'phone.settings.customRemoteHintGitea',
-                      'For Gitea or Forgejo, enter the HTTPS clone URL and an access token with read and write access to repositories.'
-                    )}
+                  ? t('phone.settings.customRemoteHintGitlab')
+                  : t('phone.settings.customRemoteHintGitea')}
               </Text>
               <View style={s.providerRow}>
                 {(['gitlab', 'gitea'] as GitProvider[]).map((item) => (
@@ -1085,44 +1083,47 @@ export default function SettingsScreen() {
       </View>
 
       {/* WebDAV sync */}
-      {renderSectionHeader('WebDAV Sync', 'cloud-outline')}
+      {renderSectionHeader(t('phone.webdav.title'), 'cloud-outline')}
       <View style={[s.section, { backgroundColor: colors.bgTertiary }]}>
         {vault?.webdav?.url ? (
           <>
             <View style={[s.settingRow, { borderBottomColor: colors.border }]}>
-              <Text style={[s.settingLabel, { color: colors.textPrimary }]}>Status</Text>
+              <Text style={[s.settingLabel, { color: colors.textPrimary }]}>{t('phone.settings.status')}</Text>
               <View style={s.statusRow}>
                 <View style={[s.statusDot, { backgroundColor: colors.green }]} />
-                <Text style={{ color: colors.green, fontSize: 14, fontWeight: '500' }}>Connected</Text>
+                <Text style={{ color: colors.green, fontSize: 14, fontWeight: '500' }}>{t('phone.settings.connected')}</Text>
               </View>
             </View>
 
             <View style={[s.settingRow, { borderBottomColor: colors.border }]}>
               <Text style={{ color: colors.textSecondary, fontSize: 13, flex: 1 }} numberOfLines={2}>
-                {vault.webdav.url.replace(/\/+$/, '')}/{vault.webdav.remotePath.replace(/^\/+|\/+$/g, '')} as {vault.webdav.username}
+                {t('phone.webdav.connectedAs', {
+                  folder: `${vault.webdav.url.replace(/\/+$/, '')}/${vault.webdav.remotePath.replace(/^\/+|\/+$/g, '')}`,
+                  username: vault.webdav.username,
+                })}
               </Text>
             </View>
 
             {certificatesSupported && (
               <TouchableOpacity style={[s.settingRow, { borderBottomColor: colors.border, gap: 12 }]} onPress={handleVaultCertificate} disabled={davBusy}>
-                <Text style={[s.settingLabel, { color: colors.textPrimary }]}>Client certificate</Text>
+                <Text style={[s.settingLabel, { color: colors.textPrimary }]}>{t('phone.webdav.clientCertificate')}</Text>
                 <Text style={{ color: colors.textSecondary, fontSize: 14, flexShrink: 1 }} numberOfLines={1}>
-                  {vault.webdav.clientCertificate ?? 'None'}
+                  {vault.webdav.clientCertificate ?? t('phone.webdav.noCertificate')}
                 </Text>
               </TouchableOpacity>
             )}
 
             {davLastSync && (
               <View style={[s.settingRow, { borderBottomColor: colors.border }]}>
-                <Text style={[s.settingLabel, { color: colors.textPrimary }]}>Last sync</Text>
+                <Text style={[s.settingLabel, { color: colors.textPrimary }]}>{t('phone.settings.lastSync')}</Text>
                 <Text style={{ color: colors.textSecondary, fontSize: 14 }}>{davLastSync}</Text>
               </View>
             )}
 
             {davStatus && (
               <View style={[s.settingRow, { borderBottomColor: colors.border }]}>
-                <Text style={{ color: davStatus.includes('failed') || davStatus.includes('could not') ? colors.red : colors.textSecondary, fontSize: 13, flex: 1 }}>
-                  {davStatus}
+                <Text style={{ color: davStatus.error ? colors.red : colors.textSecondary, fontSize: 13, flex: 1 }}>
+                  {davStatus.text}
                 </Text>
               </View>
             )}
@@ -1138,66 +1139,66 @@ export default function SettingsScreen() {
                 ) : (
                   <Ionicons name="sync" size={18} color={colors.bgPrimary} />
                 )}
-                <Text style={[s.syncButtonText, { color: colors.bgPrimary }]}>{davBusy ? 'Syncing...' : 'Sync Now'}</Text>
+                <Text style={[s.syncButtonText, { color: colors.bgPrimary }]}>{davBusy ? t('phone.settings.syncing') : t('phone.settings.syncNow')}</Text>
               </TouchableOpacity>
             </View>
 
             <View style={[s.settingRow, { borderBottomColor: colors.border }]}>
-              <Text style={[s.settingLabel, { color: colors.textPrimary }]}>Auto-sync</Text>
-              <Text style={{ color: colors.green, fontSize: 13, fontWeight: '500' }}>Every minute</Text>
+              <Text style={[s.settingLabel, { color: colors.textPrimary }]}>{t('phone.settings.autoSync')}</Text>
+              <Text style={{ color: colors.green, fontSize: 13, fontWeight: '500' }}>{t('phone.settings.autoSyncEvery')}</Text>
             </View>
 
             {gitConnected && (
               <View style={[s.settingRow, { borderBottomColor: colors.border }]}>
                 <Text style={{ color: colors.textMuted, fontSize: 12, flex: 1 }}>
-                  This vault also syncs with Git. On the phone, Git sync brings back a note that was deleted on another device, so deletions do not last while both are connected.
+                  {t('phone.webdav.alsoGit')}
                 </Text>
               </View>
             )}
 
             <TouchableOpacity style={[s.settingRow, { borderBottomColor: colors.border }]} onPress={handleDisconnectWebDav}>
-              <Text style={{ color: colors.red, fontSize: 15, fontWeight: '500' }}>Disconnect WebDAV</Text>
+              <Text style={{ color: colors.red, fontSize: 15, fontWeight: '500' }}>{t('phone.webdav.disconnectTitle')}</Text>
               <Ionicons name="close-circle-outline" size={20} color={colors.red} />
             </TouchableOpacity>
           </>
         ) : (
           <View style={s.gitDisconnected}>
             <Text style={[s.gitDisconnectedText, { color: colors.textMuted }]}>
-              Sync this vault with a folder on a WebDAV server: Nextcloud, ownCloud, a NAS, or the same folder the desktop app syncs with.
+              {t('phone.webdav.intro')}
             </Text>
             <View style={s.customRemoteForm}>
               <Text style={[s.modalHint, { color: colors.textMuted }]}>
-                The server address has to start with https://. For Nextcloud it looks like https://cloud.example.com/remote.php/dav/files/your-name, and the password can be an app password. A folder the desktop app encrypted cannot be used yet.
+                {t('phone.webdav.addressHint')}
               </Text>
               <TextInput style={[s.tokenInput, { color: colors.textPrimary, backgroundColor: colors.bgSecondary, borderColor: colors.border }]} placeholder="https://cloud.example.com/remote.php/dav/files/you" placeholderTextColor={colors.textMuted} value={davUrl} onChangeText={(text) => { setDavUrl(text); setDavError(null); }} autoCapitalize="none" autoCorrect={false} keyboardType="url" />
-              <TextInput style={[s.tokenInput, { color: colors.textPrimary, backgroundColor: colors.bgSecondary, borderColor: colors.border }]} placeholder="Username" placeholderTextColor={colors.textMuted} value={davUser} onChangeText={(text) => { setDavUser(text); setDavError(null); }} autoCapitalize="none" autoCorrect={false} />
-              <TextInput style={[s.tokenInput, { color: colors.textPrimary, backgroundColor: colors.bgSecondary, borderColor: colors.border }]} placeholder="Password or app password" placeholderTextColor={colors.textMuted} value={davPassword} onChangeText={(text) => { setDavPassword(text); setDavError(null); }} autoCapitalize="none" autoCorrect={false} secureTextEntry />
-              <TextInput style={[s.tokenInput, { color: colors.textPrimary, backgroundColor: colors.bgSecondary, borderColor: colors.border }]} placeholder="Remote folder, for example /Noteriv" placeholderTextColor={colors.textMuted} value={davPath} onChangeText={(text) => { setDavPath(text); setDavError(null); }} autoCapitalize="none" autoCorrect={false} />
+              <TextInput style={[s.tokenInput, { color: colors.textPrimary, backgroundColor: colors.bgSecondary, borderColor: colors.border }]} placeholder={t('phone.webdav.usernamePlaceholder')} placeholderTextColor={colors.textMuted} value={davUser} onChangeText={(text) => { setDavUser(text); setDavError(null); }} autoCapitalize="none" autoCorrect={false} />
+              <TextInput style={[s.tokenInput, { color: colors.textPrimary, backgroundColor: colors.bgSecondary, borderColor: colors.border }]} placeholder={t('phone.webdav.passwordPlaceholder')} placeholderTextColor={colors.textMuted} value={davPassword} onChangeText={(text) => { setDavPassword(text); setDavError(null); }} autoCapitalize="none" autoCorrect={false} secureTextEntry />
+              <TextInput style={[s.tokenInput, { color: colors.textPrimary, backgroundColor: colors.bgSecondary, borderColor: colors.border }]} placeholder={t('phone.webdav.folderPlaceholder')} placeholderTextColor={colors.textMuted} value={davPath} onChangeText={(text) => { setDavPath(text); setDavError(null); }} autoCapitalize="none" autoCorrect={false} />
               {certificatesSupported && (
                 <>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                     <Text style={{ color: colors.textSecondary, fontSize: 14, flex: 1 }} numberOfLines={1}>
-                      Client certificate: {davCertificate ?? 'None'}
+                      {t('phone.webdav.formCertificate', { name: davCertificate ?? t('phone.webdav.noCertificate') })}
                     </Text>
                     {davCertificate ? (
                       <TouchableOpacity onPress={() => setDavCertificate(null)} disabled={davBusy}>
-                        <Text style={{ color: colors.red, fontSize: 14, fontWeight: '500' }}>Remove</Text>
+                        <Text style={{ color: colors.red, fontSize: 14, fontWeight: '500' }}>{t('phone.webdav.remove')}</Text>
                       </TouchableOpacity>
                     ) : null}
                     <TouchableOpacity onPress={handlePickFormCertificate} disabled={davBusy}>
-                      <Text style={{ color: colors.accent, fontSize: 14, fontWeight: '500' }}>{davCertificate ? 'Change' : 'Choose'}</Text>
+                      <Text style={{ color: colors.accent, fontSize: 14, fontWeight: '500' }}>{davCertificate ? t('phone.webdav.change') : t('phone.webdav.choose')}</Text>
                     </TouchableOpacity>
                   </View>
                   <Text style={[s.modalHint, { color: colors.textMuted }]}>
-                    Only for a server that asks for a client certificate. Install it in the phone&apos;s settings first; most servers need none.
+                    {t('phone.webdav.certificateHint')}
                   </Text>
                 </>
               )}
               <TouchableOpacity style={[s.connectButton, { backgroundColor: colors.accent }, (!davUrl.trim() || !davUser.trim() || !davPassword || davBusy) && { opacity: 0.5 }]} onPress={handleSaveWebDav} disabled={!davUrl.trim() || !davUser.trim() || !davPassword || davBusy}>
-                <Text style={[s.connectButtonText, { color: colors.bgPrimary }]}>{davBusy ? 'Checking...' : 'Save & Sync'}</Text>
+                <Text style={[s.connectButtonText, { color: colors.bgPrimary }]}>{davBusy ? t('phone.webdav.checking') : t('phone.webdav.saveAndSync')}</Text>
               </TouchableOpacity>
               {davError ? <Text style={[s.modalHint, { color: colors.red }]}>{davError}</Text> : null}
-              {davStatus ? <Text style={[s.modalHint, { color: colors.textMuted }]}>{davStatus}</Text> : null}
+              {davStatus ? <Text style={[s.modalHint, { color: davStatus.error ? colors.red : colors.textMuted }]}>{davStatus.text}</Text> : null}
             </View>
           </View>
         )}

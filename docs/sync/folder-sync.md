@@ -9,6 +9,8 @@ Folder sync keeps your Noteriv vault in step with another folder on your compute
 
 This approach is simple, requires no tokens or server configuration, and works with any cloud service that exposes a local folder.
 
+> **Desktop app only.** The web app keeps vaults on the server and has no folder sync: use [Git sync](./git-sync.md) or [WebDAV sync](./webdav-sync.md). The [Android app](../mobile/android-app.md) syncs with Git or WebDAV.
+
 Folder sync is tested with plain folders standing in for the cloud folder. The cloud clients themselves are not part of those tests.
 
 ## Use a Folder of Its Own
@@ -19,7 +21,7 @@ In two-way mode, every note in the target folder, and every attachment of a kind
 
 Noteriv refuses to sync when the target folder is inside the vault, or the vault is inside the target folder.
 
-The folder is for one vault only. Noteriv refuses a vault's first sync with a folder that another vault on this device already syncs with, or with one that holds that folder or is inside it (after 3.0.0). The target folder and the other folder sync settings are kept for each vault. See [More Than One Vault on a Device](./index.md#more-than-one-vault-on-a-device).
+The folder is for one vault only. Noteriv refuses a vault's first sync with a folder that another vault on this device already syncs with, or with one that holds that folder or is inside it. The target folder and the other folder sync settings are kept for each vault.
 
 ## How It Works
 
@@ -82,20 +84,18 @@ Changing the direction starts again from scratch, like a first sync: files that 
 
 ### What to Sync
 
-Below the folder settings are the switches for images, PDFs, audio and video, the **Vault settings** option and the list of folders to leave out (after 2.4.13). They are described in [What Syncs](./what-syncs.md).
+Below the folder settings are the switches for images, PDFs, audio and video, the **Vault settings** option and the list of folders to leave out. They are described in [What Syncs](./what-syncs.md).
 
 ## Testing the Connection
 
 Before the first sync, you can click the "Test Connection" button in settings. This verifies that:
 
-1. No other vault on this device syncs with the target folder, with a folder that holds it, or with a folder inside it (after 3.0.0).
+1. No other vault on this device syncs with the target folder, with a folder that holds it, or with a folder inside it.
 2. The target folder is not inside the vault, and the vault is not inside it.
 3. The target path can be created, if it does not exist yet.
 4. Noteriv can write to it.
 
 The test writes a small temporary file (`.noteriv-test`) and deletes it again. If the test fails, the message says why, and a folder that is refused is not created.
-
-In 2.4.13 the test did not check that the folder is outside the vault: it said "Connected" for a folder inside the vault and created that folder, and sync then refused it.
 
 ## When Sync Runs
 
@@ -117,7 +117,7 @@ Folder sync carries these file types, in every folder of the vault that you have
 
 Other file types stay where they are. The folders `.git`, `.obsidian`, `.trash` and `node_modules` are never synced, on either side. Neither is `.noteriv`, apart from three settings files that you can choose to add.
 
-The switches for images, PDFs, audio and video, the list of folders to leave out and the **Vault settings** option are described in [What Syncs](./what-syncs.md). Versions up to 2.4.13 have none of these options and do not sync `.base` files.
+The switches for images, PDFs, audio and video, the list of folders to leave out and the **Vault settings** option are described in [What Syncs](./what-syncs.md).
 
 Attachments take up space in your cloud storage. If you do not want a kind of file or a folder in the cloud folder, turn it off or leave it out.
 
@@ -125,7 +125,7 @@ Attachments take up space in your cloud storage. If you do not want a kind of fi
 
 Folder sync does not encrypt anything. Files are copied to the target folder exactly as they are in the vault. Anything that can read that folder, including the cloud client that uploads it, reads your notes as they are.
 
-The encryption password described in [WebDAV Sync](./webdav-sync.md#encryption) applies to WebDAV sync only.
+The encryption password of the desktop app's WebDAV sync applies to WebDAV sync only.
 
 ## Conflicts
 
@@ -138,7 +138,7 @@ Meeting notes (conflict 2026-11-12 14-30-05).md
 
 The conflict copy is an ordinary note. You can merge the two by hand and delete the one you no longer need. Nothing is merged automatically; for line-by-line merging and version history, use Git sync.
 
-When a sync on this device keeps both versions, Noteriv shows a notice above the status bar that lists the notes, with a button to open each conflict copy. The notice stays until you dismiss it, so you see it even if the sync ran on the timer while you were away. In push-only mode the copy is kept in the target folder, not the vault, and the notice says so. Versions up to 2.4.13 show no notice.
+When a sync on this device keeps both versions, Noteriv shows a notice above the status bar that lists the notes, with a button to open each conflict copy. The notice stays until you dismiss it, so you see it even if the sync ran on the timer while you were away. In push-only mode the copy is kept in the target folder, not the vault, and the notice says so.
 
 The notice only covers conflicts this device resolved, and it is not kept if you quit Noteriv before dismissing it. A conflict copy made by another device, or by your cloud client when two devices upload at the same moment, arrives as an ordinary new file with no notice.
 
@@ -219,20 +219,6 @@ You can use folder sync alongside git sync. A common pattern:
 
 On each sync Git runs first, then folder sync.
 
-## Upgrading from 2.4.12 or Earlier
-
-Folder sync was rewritten after 2.4.12. Earlier versions decided everything by comparing file times. On Linux that copied every file back and forth on each run. On every platform, a note deleted in two-way mode came back, attachments were not synced, and a folder-only vault never synced on the timer.
-
-After updating:
-
-- The first sync has no record yet, so it compares every file that exists on both sides. Files that are identical are simply noted. Files that differ are treated as a conflict and both versions are kept. Nothing is deleted on this first sync.
-- Images, PDFs, canvases and drawings in the vault are copied to the target folder for the first time, and any in the target folder are copied into the vault.
-- In two-way mode deletions now travel, as described above.
-- A vault that uses folder sync without a Git remote now syncs on the auto-sync timer. Set the interval to Off if you prefer to sync by hand.
-- A target path written with `~/` now means your home folder. Earlier versions did not expand it.
-
-Update Noteriv on every device that syncs with the same folder. A device still on 2.4.12 or earlier copies any file missing from the folder back into it, so a note deleted on an updated device comes back until every device is updated.
-
 ## Limitations
 
 - Conflicts are resolved by keeping both versions. Nothing is merged.
@@ -240,5 +226,5 @@ Update Noteriv on every device that syncs with the same folder. A device still o
 - File types that [What Syncs](./what-syncs.md) does not list are never synced, and neither are empty folders.
 - A rename or move is synced as a deletion and a new file.
 - Folder sync does not encrypt files.
-- Folder sync is desktop-only. The mobile app does not support folder sync (use mobile git sync instead).
+- Folder sync is desktop-only. The web app has no folder sync, and the [Android app](../mobile/android-app.md) syncs with Git or WebDAV.
 - A symbolic link to a folder is not followed. A link to a file is synced as that file, and a link whose target is missing stops the sync with a message.

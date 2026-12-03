@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { NoteRef, NoteSearchHit, VaultAdapter } from "@noteriv/core/vault-adapter";
+import type { NoteDates, NoteRef, NoteSearchHit, VaultAdapter } from "@noteriv/core/vault-adapter";
 import {
   isPlainQuery,
   matchNote,
@@ -42,7 +42,7 @@ export interface VaultSearchProps {
   editNote?: NoteEditor;
 }
 
-interface Row {
+export interface Row {
   ref: NoteRef;
   line?: number;
   text: string;
@@ -59,6 +59,77 @@ function toRows(hits: NoteSearchHit[]): Row[] {
     }
   }
   return rows;
+}
+
+/** How results are ordered: as found (the backend's ranking), by note name, or by a note's dates. */
+export type SearchSort = "relevance" | "nameAsc" | "nameDesc" | "modifiedNew" | "modifiedOld" | "createdNew" | "createdOld";
+
+const NAME_SORTS: SearchSort[] = ["relevance", "nameAsc", "nameDesc"];
+const DATE_SORTS: SearchSort[] = ["modifiedNew", "modifiedOld", "createdNew", "createdOld"];
+
+/**
+ * Rows ordered by `sort`, note by note: a note's rows stay together, in line order. Notes without dates (when the
+ * vault has none for them) come last. "relevance" keeps the order the search gave.
+ */
+export function sortRows(rows: Row[], sort: SearchSort, dates: Record<string, NoteDates> | null = null): Row[] {
+  if (sort === "relevance") return rows;
+  const first = new Map<string, number>();
+  rows.forEach((r, i) => {
+    if (!first.has(r.ref.id)) first.set(r.ref.id, i);
+  });
+  const date = (r: Row): number | null => {
+    const d = dates?.[r.ref.id];
+    if (!d) return null;
+    return sort === "createdNew" || sort === "createdOld" ? d.createdAt : d.modifiedAt;
+  };
+  const byNote = (a: Row, b: Row): number => {
+    if (sort === "nameAsc" || sort === "nameDesc") {
+      const c = a.ref.name.localeCompare(b.ref.name) || a.ref.path.localeCompare(b.ref.path);
+      return sort === "nameAsc" ? c : -c;
+    }
+    const da = date(a);
+    const db = date(b);
+    if (da === null || db === null) return da === null ? (db === null ? 0 : 1) : -1;
+    return sort === "modifiedNew" || sort === "createdNew" ? db - da : da - db;
+  };
+  return [...rows].sort(
+    (a, b) =>
+      byNote(a, b) ||
+      first.get(a.ref.id)! - first.get(b.ref.id)! ||
+      (a.line ?? 0) - (b.line ?? 0)
+  );
+}
+
+/** The results as text, for "Copy results": each note's path, then its lines (`  12: text`). */
+export function rowsAsText(rows: Row[]): string {
+  const out: string[] = [];
+  let last: string | null = null;
+  for (const r of rows) {
+    if (r.ref.id !== last) {
+      out.push(r.ref.path.replace(/\.(md|markdown)$/i, ""));
+      last = r.ref.id;
+    }
+    const line = r.text.trim();
+    if (r.line !== undefined) out.push(`  ${r.line}: ${line}`);
+    else if (line && line !== r.ref.path) out.push(`  ${line}`);
+  }
+  return out.join("\n");
+}
+
+/** The query with every word compared case-sensitively: the "Aa" button, as `match-case:` does for one part. */
+export function matchCaseQuery(node: SearchNode): SearchNode {
+  switch (node.kind) {
+    case "term":
+      return { ...node, caseSensitive: true };
+    case "and":
+    case "or":
+      return { ...node, items: node.items.map(matchCaseQuery) };
+    case "not":
+    case "line":
+      return { ...node, item: matchCaseQuery(node.item) };
+    default:
+      return node;
+  }
 }
 
 /** Notes worth evaluating a query on: those containing a word every match needs, else every note. */
@@ -109,14 +180,48 @@ export default function VaultSearch({ adapter, onOpen, onClose, labels, debounce
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [rerun, setRerun] = useState(0);
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [sort, setSort] = useState<SearchSort>("relevance");
+  const [dates, setDates] = useState<Record<string, NoteDates> | null>(null);
+  const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
   const edit = useMemo(() => editNote ?? adapterNoteEditor(adapter), [editNote, adapter]);
 
   const parsed = useMemo(() => (query.trim() ? parseSearch(query.trim()) : null), [query]);
-  const target = parsed && "query" in parsed ? replaceTarget(parsed.query) : null;
+  /** The parsed query as searched: every word case-sensitive while "Aa" is on. */
+  const searched = useMemo(() => {
+    if (!parsed || !("query" in parsed)) return null;
+    return caseSensitive ? matchCaseQuery(parsed.query) : parsed.query;
+  }, [parsed, caseSensitive]);
+  const target = searched ? replaceTarget(searched) : null;
   const noteCount = useMemo(() => new Set(rows.map((r) => r.ref.id)).size, [rows]);
+  const sorts = adapter.noteDates ? [...NAME_SORTS, ...DATE_SORTS] : NAME_SORTS;
+  const shown = useMemo(() => sortRows(rows, sort, dates), [rows, sort, dates]);
+
+  // A note's dates, the first time a sort by date is chosen.
+  useEffect(() => {
+    if (!DATE_SORTS.includes(sort) || dates || !adapter.noteDates) return;
+    let cancelled = false;
+    adapter
+      .noteDates()
+      .then((found) => !cancelled && setDates(found))
+      .catch(() => !cancelled && setDates({}));
+    return () => {
+      cancelled = true;
+    };
+  }, [sort, dates, adapter]);
+
+  const copyResults = async () => {
+    try {
+      await navigator.clipboard.writeText(rowsAsText(shown));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // The clipboard can be refused; there is nothing useful to do about it.
+    }
+  };
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -147,7 +252,9 @@ export default function VaultSearch({ adapter, onOpen, onClose, labels, debounce
     const mine = ++seq.current;
     const timer = setTimeout(async () => {
       try {
-        const next = isPlainQuery(q) || !parsed || !("query" in parsed) ? toRows(await adapter.search(q)) : (await advancedSearch(adapter, parsed.query)).rows;
+        // The backend's search knows plain words in any case only: operators and "Aa" are evaluated here.
+        const next =
+          searched && (caseSensitive || !isPlainQuery(q)) ? (await advancedSearch(adapter, searched)).rows : toRows(await adapter.search(q));
         if (mine !== seq.current) return; // a newer query is on its way
         setRows(next);
         setSelected(0);
@@ -158,7 +265,7 @@ export default function VaultSearch({ adapter, onOpen, onClose, labels, debounce
       }
     }, debounceMs);
     return () => clearTimeout(timer);
-  }, [query, parsed, adapter, debounceMs, rerun]);
+  }, [query, parsed, searched, caseSensitive, adapter, debounceMs, rerun]);
 
   useEffect(() => {
     const item = listRef.current?.children[selected] as HTMLElement | undefined;
@@ -180,8 +287,8 @@ export default function VaultSearch({ adapter, onOpen, onClose, labels, debounce
    * current text again.
    */
   async function replaceAll() {
-    if (!target || !parsed || !("query" in parsed) || busy) return;
-    const query = parsed.query;
+    if (!target || !searched || busy) return;
+    const query = searched;
     setBusy(true);
     setNotice("");
     try {
@@ -226,13 +333,13 @@ export default function VaultSearch({ adapter, onOpen, onClose, labels, debounce
       onClose();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelected((i) => Math.min(i + 1, rows.length - 1));
+      setSelected((i) => Math.min(i + 1, shown.length - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setSelected((i) => Math.max(i - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (rows[selected]) open(rows[selected]);
+      if (shown[selected]) open(shown[selected]);
     }
   };
 
@@ -279,6 +386,51 @@ export default function VaultSearch({ adapter, onOpen, onClose, labels, debounce
             {t("panels.vaultSearch.replace")}
           </button>
         </div>
+        <div className="search-replace-row" style={{ alignItems: "center" }}>
+          <button
+            type="button"
+            className={`search-option-toggle ${caseSensitive ? "search-option-toggle-on" : ""}`}
+            onClick={() => setCaseSensitive((c) => !c)}
+            title={t("panels.vaultSearch.matchCase")}
+            aria-label={t("panels.vaultSearch.matchCase")}
+            aria-pressed={caseSensitive}
+          >
+            Aa
+          </button>
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as SearchSort)}
+            className="search-sort-select"
+            style={{
+              padding: "2px 6px",
+              fontSize: 12,
+              color: "var(--text-primary)",
+              background: "var(--bg-primary)",
+              border: "1px solid var(--border)",
+              borderRadius: 4,
+            }}
+            aria-label={t("panels.vaultSearch.sortLabel")}
+          >
+            {sorts.map((s) => (
+              <option key={s} value={s}>
+                {t(`panels.vaultSearch.sort.${s}`)}
+              </option>
+            ))}
+          </select>
+          <span className="search-result-count" role="status" style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--text-muted)" }}>
+            {query.trim() && !error && !searching && rows.length > 0
+              ? t("panels.vaultSearch.summary", {
+                  results: t("panels.vaultSearch.resultCount", { count: rows.length }),
+                  notes: t("panels.vaultSearch.noteCount", { count: noteCount }),
+                })
+              : ""}
+          </span>
+          {shown.length > 0 && (
+            <button type="button" className="search-option-toggle" onClick={() => void copyResults()}>
+              {copied ? t("panels.vaultSearch.copied") : t("panels.vaultSearch.copyResults")}
+            </button>
+          )}
+        </div>
         {replacing && (
           <div className="search-replace-row">
             <input
@@ -313,7 +465,7 @@ export default function VaultSearch({ adapter, onOpen, onClose, labels, debounce
           </div>
         )}
         <div className="palette-list palette-list-tall" ref={listRef} role="listbox">
-          {rows.map((r, i) => (
+          {shown.map((r, i) => (
             <button
               key={`${r.ref.id}:${r.line ?? i}`}
               role="option"

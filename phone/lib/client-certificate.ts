@@ -11,6 +11,7 @@
  * goes the way it always went and can show nobody a certificate.
  */
 import * as Native from '@/lib/client-certificate-native';
+import { t } from '@/lib/i18n';
 
 /** A server: the name and port a certificate is shown to. */
 export interface Endpoint {
@@ -40,16 +41,21 @@ export type Fetch = (url: string, init?: SentRequest) => Promise<Answer>;
 /** Something is wrong with the certificate itself. The message says what to do about it. */
 export class ClientCertificateProblem extends Error {}
 
-const WHERE = 'Settings > WebDAV Sync > Client certificate';
+// The messages are made when they are needed, so they are in the language the app is in at that moment.
 
-export const NONE_CHOSEN = `The server asks for a client certificate, and none is chosen for this vault. Choose one under ${WHERE}.`;
+/** Where the certificate is chosen, named the way the Settings screen names it. */
+const where = () => t('phone.webdav.certificateWhere');
+
+export function noneChosenMessage(): string {
+  return t('phone.webdav.certificateNoneChosen', { where: where() });
+}
 
 export function goneMessage(alias: string): string {
-  return `The client certificate "${alias}" is no longer on this phone, or this app may no longer use it. Choose it again under ${WHERE}.`;
+  return t('phone.webdav.certificateGone', { name: alias, where: where() });
 }
 
 export function refusedMessage(alias: string, reason: string): string {
-  return `The server did not accept the client certificate "${alias}" (${reason}). Check that it is the right one and has not expired, or choose another under ${WHERE}.`;
+  return t('phone.webdav.certificateRefused', { name: alias, reason, where: where() });
 }
 
 /** Whether this device can show a client certificate at all. Only Android can. */
@@ -155,7 +161,7 @@ export function certificateFetch(address: string, alias: string | null | undefin
   return async (url, init = {}) => {
     const target = endpointOf(url);
     if (!target || target.host !== endpoint.host || target.port !== endpoint.port) {
-      throw new ClientCertificateProblem('The request was not sent: it is for another server than the one the client certificate was chosen for.');
+      throw new ClientCertificateProblem(t('phone.webdav.certificateWrongServer'));
     }
     const signal = init.signal ?? null;
     const aborted = () => Object.assign(new Error('The request was cancelled.'), { name: 'AbortError' });

@@ -55,3 +55,28 @@ Quyết định chính:
 5. `docs/`: trang upstream mới (`what-syncs.md`, `bases.md`, `from-obsidian.md`…) mô tả desktop upstream, `what-syncs.md` trỏ tới `folder-sync.md` đã xoá; cần rà soát.
 6. `mcp/server.json` và `mcpName` vẫn là `thejacedev` (đổi nếu fork tự đăng ký MCP).
 7. Port các phần BacklinksPanel/VaultSearch/BookmarksPanel của upstream chưa có (alias trong mention, sắp xếp, nhóm bookmark).
+
+## Đợt xử lý việc còn lại (2026-12-03, PR theo nhánh `covuaduongsinh/k-upstream-followups`)
+
+Đã làm:
+- Canvas: link card, thẻ tệp theo loại (note/ảnh/PDF/âm thanh/video), cạnh có nhãn/mũi tên/màu, bộ chọn màu, thêm note từ thư mục. (`packages/plugins/src/canvas/*`)
+- Graph: bộ lọc, nhóm màu, time-lapse, bảng chỉnh lực, lưu cài đặt theo vault; logic ở `packages/core/src/graph-model.ts`. Bản `desktop/src/lib/graph-model.ts` cũ đã xoá.
+- Phone: i18n toàn bộ màn WebDAV/chứng chỉ, bỏ `tOr`; chuỗi setup nói đủ GitHub/GitLab/Gitea/Forgejo/WebDAV; tên bản xung đột WebDAV dùng `conflictCopyPath` của core, `parseConflictCopy` nhận thêm dạng cũ.
+- BoardView: câu hỏi xoá thẻ/cột qua i18n.
+- Desktop: `frontmatterHeads` cho adapter, `loadAliases` cho QuickOpen. Web đã hiện thuộc tính ở chế độ đọc.
+- Docs: rà khoảng 25 trang cho đúng với fork; build docs không còn link chết.
+- Panels: BacklinksPanel (mention theo alias, sắp xếp), VaultSearch (phân biệt hoa thường, sắp xếp, đếm, chép kết quả).
+- Sửa: đồng bộ WebDAV/folder bỏ sót `.noteriv/property-types.json` (app ghi file này, danh sách chỉ có `types.json`).
+
+Không đổi: `mcpName`/`mcp/server.json`/`glama.json` còn `thejacedev` vì fork chưa có quy trình tự publish MCP; đổi đồng bộ cả ba nơi nếu sau này publish.
+
+## Còn lại (đợt sau)
+
+1. Desktop (`sync_webdav.rs`) còn đặt tên bản xung đột kiểu cũ `(conflict … 14-30-05)`; core đọc được cả hai dạng, nên đổi sang dạng chung khi tiện.
+2. Plugin API: chưa có liệt kê mọi tệp (bộ chọn Canvas chỉ liệt kê note), chưa theo dõi thay đổi vault (thẻ note Canvas không tự cập nhật), `workspace.openFile` chưa nhận trang (thẻ PDF), chưa có lọc đường dẫn bị loại trừ (Graph).
+3. BookmarksPanel (nhóm, nhiều loại bookmark): cần chuyển `BookmarkStore` xuống core và đổi mô hình `string[]` của web; mở backlink đúng dòng cần đổi chữ ký `onNoteOpen` ở hai host.
+4. Web chưa truyền `loadAliases` cho QuickOpen; desktop chưa mở được link `[[Alias]]`.
+5. Upstream có bộ importer Rust (`fs_import_notes`) nhưng giao diện chưa gọi.
+6. `docs/views/bases.md` (>1000 dòng) mới sửa phần đầu, chưa đối chiếu từng mục với code.
+7. Lỗi chi tiết từng file của WebDAV/Git sync trên phone vẫn tiếng Anh.
+8. Chưa kiểm bằng mắt: render Canvas/Graph trên app thật, mở link trong thẻ Canvas, thử WebDAV trên điện thoại thật.

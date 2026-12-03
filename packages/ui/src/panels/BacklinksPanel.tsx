@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import type { NoteBacklink, NoteRef, VaultAdapter } from "@noteriv/core/vault-adapter";
 import { findMentions, linkMention, type Mention } from "@noteriv/core/link-mentions";
+import { readProperties } from "@noteriv/core/properties";
 import { t } from "../i18n";
 import { useLocale } from "../i18n/react";
 import { adapterNoteEditor, mapLimited, type NoteEditor } from "./note-edit";
@@ -32,21 +33,65 @@ interface MentionGroup {
   mentions: Mention[];
 }
 
-/** Notes naming this one without a link: the ones the adapter says contain the name, else every note. */
+/** A note's other names: its `aliases` (or `alias`) property, each once, without its own name. */
+export function aliasesOf(content: string | null, ownName: string): string[] {
+  if (!content) return [];
+  const out: string[] = [];
+  const seen = new Set([ownName.toLowerCase()]);
+  for (const p of readProperties(content).properties) {
+    if (p.complex || (p.key !== "aliases" && p.key !== "alias")) continue;
+    const values = Array.isArray(p.value) ? p.value : typeof p.value === "string" ? [p.value] : [];
+    for (const raw of values) {
+      const alias = raw.trim();
+      if (!alias || seen.has(alias.toLowerCase())) continue;
+      seen.add(alias.toLowerCase());
+      out.push(alias);
+    }
+  }
+  return out;
+}
+
+/** Mentions of any of `names` in `text`, in text order; where two overlap ("Plan" in "Plan B"), the longer one. */
+export function mentionsOfNames(text: string, names: string[]): Mention[] {
+  const all = names.flatMap((name) => findMentions(text, name));
+  all.sort((a, b) => a.start - b.start || b.end - a.end);
+  const out: Mention[] = [];
+  for (const m of all) {
+    const last = out[out.length - 1];
+    if (last && m.start < last.end) continue;
+    out.push(m);
+  }
+  return out;
+}
+
+/**
+ * Notes naming this one without a link, by its name or one of its aliases: the ones the adapter says contain a name,
+ * else every note.
+ */
 async function loadUnlinked(adapter: VaultAdapter, noteId: string): Promise<{ self: NoteRef | null; paths: string[]; groups: MentionGroup[] }> {
   const notes = await adapter.listNotes();
   const self = notes.find((n) => n.id === noteId) ?? null;
   const paths = notes.map((n) => n.path);
   if (!self) return { self, paths, groups: [] };
   const name = self.name.replace(/\.md$/i, "");
+  // Its aliases come from the front matter heads when the adapter can list them (one request, and none per note);
+  // otherwise from reading the note.
+  let selfText: string | null;
+  if (adapter.frontmatterHeads) {
+    const heads = await adapter.frontmatterHeads().catch(() => null);
+    selfText = heads ? (heads.find((h) => h.ref.id === noteId)?.head ?? null) : await adapter.readNote(noteId);
+  } else {
+    selfText = await adapter.readNote(noteId);
+  }
+  const names = [name, ...aliasesOf(selfText, name)];
   // A failed search (no network…) fails the whole list; only an answer the adapter says is incomplete (null) means
   // reading every note.
-  const found = adapter.notesContaining ? await adapter.notesContaining([name]) : null;
-  const candidates = found ?? (await mapLimited(notes, 8, async (ref) => ({ ref, content: await adapter.readNote(ref.id) })));
+  const found = adapter.notesContaining ? await adapter.notesContaining(names) : null;
+  const candidates = found ?? (await mapLimited(notes.filter((n) => n.id !== noteId), 8, async (ref) => ({ ref, content: await adapter.readNote(ref.id) })));
   const groups: MentionGroup[] = [];
   for (const { ref, content } of candidates) {
     if (ref.id === noteId || !content) continue;
-    const mentions = findMentions(content, name);
+    const mentions = mentionsOfNames(content, names);
     if (mentions.length > 0) groups.push({ ref, mentions });
   }
   groups.sort((a, b) => a.ref.name.localeCompare(b.ref.name));
@@ -98,7 +143,8 @@ export default function BacklinksPanel({ adapter, noteId, onNoteOpen, onClose, e
     };
   }, [adapter, noteId, reload]);
 
-  // One group per source note; the web backend reports no line, so a group may hold a single bare entry.
+  // One group per source note, by note name, its lines in order; the web backend reports no line, so a group may hold
+  // a single bare entry.
   const groups = useMemo(() => {
     const byId = new Map<string, BacklinkGroup>();
     for (const bl of backlinks) {
@@ -106,7 +152,9 @@ export default function BacklinksPanel({ adapter, noteId, onNoteOpen, onClose, e
       group.links.push(bl);
       byId.set(bl.ref.id, group);
     }
-    return Array.from(byId.values());
+    const list = Array.from(byId.values());
+    for (const g of list) g.links.sort((a, b) => (a.line ?? Number.MAX_SAFE_INTEGER) - (b.line ?? Number.MAX_SAFE_INTEGER));
+    return list.sort((a, b) => a.ref.name.localeCompare(b.ref.name) || a.ref.path.localeCompare(b.ref.path));
   }, [backlinks]);
 
   const handleBacklinkClick = useCallback((id: string) => onNoteOpen(id), [onNoteOpen]);
@@ -116,11 +164,11 @@ export default function BacklinksPanel({ adapter, noteId, onNoteOpen, onClose, e
     async (ref: NoteRef, mention: Mention) => {
       const self = unlinked?.self;
       if (!self) return;
-      const name = self.name.replace(/\.md$/i, "");
       // Found again in the note's current text (an open tab may hold edits not saved yet): at the same place, else the
-      // same words on the same line; otherwise nothing is changed rather than linking another occurrence.
+      // same words on the same line; otherwise nothing is changed rather than linking another occurrence. Searched by
+      // the words found (the note's name or one of its aliases, in any case), so an alias is linked as `[[path|alias]]`.
       const changed = await edit(ref.id, (text) => {
-        const fresh = findMentions(text, name);
+        const fresh = findMentions(text, mention.text);
         const target =
           fresh.find((m) => m.start === mention.start && m.text === mention.text) ??
           fresh.find((m) => m.line === mention.line && m.text === mention.text && m.snippet === mention.snippet);

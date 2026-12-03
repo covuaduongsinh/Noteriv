@@ -137,6 +137,18 @@ export function createDesktopVaultAdapter(vaultPath: string): VaultAdapter {
       return backlinksFromWikiScan(vaultPath, found);
     },
 
+    // One call for the whole vault: the backend index (vault_index.rs) already splits each note's front matter off.
+    // It gives the YAML between the --- lines; callers expect the note's start, so the lines are put back.
+    async frontmatterHeads() {
+      const notes = (await api().vaultIndex?.(vaultPath)) ?? [];
+      return notes
+        .filter((n) => n.frontmatter !== null)
+        .map((n) => ({
+          ref: refFromAbsolutePath(vaultPath, n.filePath),
+          head: n.frontmatter ? `---\n${n.frontmatter}\n---\n` : "---\n---\n",
+        }));
+    },
+
     async noteDates() {
       // One call for the whole vault; ids are the same absolute paths listAllFiles reports.
       const files = await api().getFileStats(vaultPath);

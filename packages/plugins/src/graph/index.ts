@@ -33,6 +33,31 @@ function labelsFor(api: PluginApi): GraphLabels & { command: string; localComman
     depth: t("depth"),
     colorByFolder: t("colorByFolder"),
     rootFolder: t("rootFolder"),
+    settings: t("settings"),
+    restoreDefaults: t("restoreDefaults"),
+    filtersTitle: t("filtersTitle"),
+    showTags: t("showTags"),
+    showAttachments: t("showAttachments"),
+    existingOnly: t("existingOnly"),
+    showOrphans: t("showOrphans"),
+    groupsTitle: t("groupsTitle"),
+    groupColor: t("groupColor"),
+    groupQuery: t("groupQuery"),
+    groupPlaceholder: t("groupPlaceholder"),
+    removeGroup: t("removeGroup"),
+    newGroup: t("newGroup"),
+    displayTitle: t("displayTitle"),
+    arrows: t("arrows"),
+    nodeSize: t("nodeSize"),
+    linkThickness: t("linkThickness"),
+    textFade: t("textFade"),
+    playTimelapse: t("playTimelapse"),
+    playing: t("playing"),
+    forcesTitle: t("forcesTitle"),
+    centerForce: t("centerForce"),
+    repelForce: t("repelForce"),
+    linkForce: t("linkForce"),
+    linkDistance: t("linkDistance"),
   };
 }
 
@@ -41,7 +66,8 @@ const ICON =
 
 /**
  * Graph view: every note and the wiki-links between them, as a force-directed canvas; or the local graph of the open
- * note (its links and theirs, to a chosen depth).
+ * note (its links and theirs, to a chosen depth). A settings panel adds tags, attachments and missing notes, colour
+ * groups, display and force sliders and a time-lapse; those choices are kept in the plugin's settings.
  */
 const graph: CorePlugin = {
   onload(api: PluginApi) {
@@ -53,6 +79,7 @@ const graph: CorePlugin = {
           currentPath: api.app.currentFile,
           labels: t,
           local,
+          settings: api.settings,
           onClose: () => api.workspace.closeView(),
           onNoteSelect: (path) => {
             api.workspace.closeView();

@@ -5,7 +5,7 @@ order: 12
 
 # Comments
 
-A comment is a note to yourself inside a note: a reminder, a question, a paragraph you have not decided about. It stays in the file, but it is hidden when the note is read and left out when the note is exported. Noteriv uses the same `%%` syntax as Obsidian. Comments are a feature of the desktop app. Versions up to 2.4.13 show comments as ordinary text.
+A comment is a note to yourself inside a note: a reminder, a question, a paragraph you have not decided about. It stays in the file, but it is hidden when the note is read and left out when the note is exported. Noteriv uses the same `%%` syntax as Obsidian. Comments work in the web app and the desktop app.
 
 ## Syntax
 
@@ -38,8 +38,8 @@ A few rules:
 | Live mode | Shown as written, dimmed and in italics |
 | Source mode | Shown as plain text, like the rest of the note |
 | View mode | Hidden |
-| Publish Note as HTML | Left out |
-| Export as PDF | Left out |
+| Publish preview (desktop app: **Publish Note as HTML**) | Left out |
+| Download PDF and Preview PDF (desktop app: **Export as PDF**) | Left out |
 | A note shown inside another with `![[note]]` | Left out |
 
 In a published page or a PDF, a line that held nothing but a comment is removed with it, so no empty line is left behind.
@@ -49,5 +49,5 @@ In a published page or a PDF, a line that held nothing but a comment is removed 
 A comment is part of the note file. That means:
 
 - [Vault Search](../features/search.md) finds text inside comments.
-- The word count in the status bar includes them.
+- The **Word count** core plugin, when it is on, counts them.
 - Anyone who opens the `.md` file can read them. Do not put anything in a comment that you would not put in the note.
