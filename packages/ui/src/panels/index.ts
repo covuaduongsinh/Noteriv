@@ -15,7 +15,7 @@ export {
 } from "./property-types";
 export { default as TagPane } from "./TagPane";
 export { default as BookmarksPanel, type BookmarksPanelProps, type BookmarksLabels } from "./BookmarksPanel";
-export { default as QuickOpen, type QuickOpenProps, type QuickOpenLabels } from "./QuickOpen";
+export { default as QuickOpen, aliasesFromHeads, type QuickOpenProps, type QuickOpenLabels } from "./QuickOpen";
 export {
   default as CommandPalette,
   type CommandPaletteProps,

@@ -60,7 +60,7 @@ const pdfViewer: CorePlugin = {
       mount(container, ctx) {
         const services = pluginPdfServices(api, labels, () => ctx.close());
         const root = createRoot(container);
-        root.render(createElement(PDFViewer, { target: ctx.target, name: ctx.name, services, labels, onClose: () => ctx.close() }));
+        root.render(createElement(PDFViewer, { target: ctx.target, name: ctx.name, services, labels, onClose: () => ctx.close(), initialPage: ctx.page }));
         // Unmount may be asked for while React is dispatching one of the viewer's own events: wait a tick.
         return () => void setTimeout(() => root.unmount(), 0);
       },

@@ -23,9 +23,13 @@ import {
   type FileViewInstance,
   type ViewFactory,
   type ViewState,
+  type OpenFileOptions,
+  type VaultFile,
+  type VaultFileKind,
 } from "@noteriv/plugin-api";
 import { PluginRegistry, type CorePluginDef, type PluginStateStore } from "@noteriv/core/plugin-registry";
-import { toPosixPath, type NoteRef, type VaultAdapter } from "@noteriv/core/vault-adapter";
+import { relativeVaultPath, toPosixPath, type NoteRef, type VaultAdapter } from "@noteriv/core/vault-adapter";
+import { fileCardKind } from "@noteriv/core/canvas-utils";
 import {
   registerCodeBlockProcessor,
   unregisterAllCodeBlockProcessorsForPlugin,
@@ -35,15 +39,43 @@ import { frontmatterBlock } from "@noteriv/core/properties";
 import { getLocale, onLocaleChange, t } from "../i18n";
 import { adapterNoteEditor, mapLimited, type NoteEditor } from "../panels/note-edit";
 
+/**
+ * What an app's vault adapter may offer core plugins beyond core's `VaultAdapter` (all optional; the host falls back
+ * without them): see `vault.listFiles` and `vault.excludedPatterns` in the Plugin API.
+ */
+export interface VaultAdapterPluginExtras {
+  /** Every file of the vault, notes and others. `path` is what plugins keep and pass back (`VaultFile.path`). */
+  listFiles?(): Promise<{ path: string; name: string; size?: number }[]>;
+  /** The vault's "Excluded files" patterns, parsed: a folder or file path from the top of the vault, or `*.ext`. */
+  excludedPatterns?(): Promise<string[]>;
+}
+
+export type PluginHostVaultAdapter = VaultAdapter & VaultAdapterPluginExtras;
+
+/** A file's kind from its name, else from its path (a reference without an extension of its own). */
+export function vaultFileKind(name: string, path: string): VaultFileKind {
+  const kind = fileCardKind(name);
+  return kind === "other" ? fileCardKind(path) : kind;
+}
+
+/** How long a page asked for with `workspace.openFile` waits for the viewer of that file to mount. */
+const PENDING_PAGE_MS = 10_000;
+
+/** The key a PDF page waits under: a vault path, or a URL without its `#name` (web attachments). */
+function pageKey(path: string): string {
+  return /^(https?:|\/)/.test(path) ? path.replace(/#.*$/, "") : toPosixPath(path);
+}
+
 export interface CorePluginHostServices {
-  adapter: VaultAdapter;
+  adapter: PluginHostVaultAdapter;
   platform: PluginPlatform;
   /** Absolute vault path on desktop, null on web. */
   vaultPath: string | null;
   editor: EditorApi;
   /** Vault-relative path of the note in the active tab. */
   getCurrentFile(): string | null;
-  openFile(path: string): Promise<boolean>;
+  /** `options.page` is also kept for the attachment viewer that mounts for the file; the app may ignore it. */
+  openFile(path: string, options?: OpenFileOptions): Promise<boolean>;
   /** Shows a registered view (`useCorePluginHost` does: an overlay). Absent: `workspace.openView` resolves false. */
   openView?(type: string, state: ViewState): Promise<boolean>;
   /** Closes the shown view if it is of one of these types. */
@@ -247,6 +279,43 @@ export function createCorePluginHost(services: CorePluginHostServices): CorePlug
     return notes.find((n) => n.path === path);
   }
 
+  // `vault.onChange`: what the API itself wrote, what the app reports (`file-save`/`file-create`/`file-delete`), and
+  // the adapter's own feed when it has one (desktop: the file watcher), watched only while a plugin listens.
+  const changeHandlers = new Set<{ pluginId: string; fn: (path: string) => void }>();
+  let stopWatch: (() => void) | null = null;
+
+  function fileChanged(path: string) {
+    noteList = null;
+    for (const h of Array.from(changeHandlers)) {
+      try {
+        h.fn(path);
+      } catch (e) {
+        report(h.pluginId, "vault change handler", e);
+      }
+    }
+  }
+
+  function syncWatch() {
+    if (changeHandlers.size > 0 && !stopWatch && adapter.watch) {
+      // Adapter ids: absolute paths on desktop, vault paths elsewhere.
+      stopWatch = adapter.watch((id) => fileChanged(services.vaultPath ? relativeVaultPath(services.vaultPath, id) : toPosixPath(id)));
+    } else if (changeHandlers.size === 0 && stopWatch) {
+      stopWatch();
+      stopWatch = null;
+    }
+  }
+
+  // `workspace.openFile(path, { page })`: the page waits here for the attachment viewer that mounts for the file.
+  const pendingPages = new Map<string, { page: number; at: number }>();
+
+  function takePendingPage(target: string): number | undefined {
+    const key = pageKey(target);
+    const entry = pendingPages.get(key);
+    if (!entry) return undefined;
+    pendingPages.delete(key);
+    return Date.now() - entry.at <= PENDING_PAGE_MS ? entry.page : undefined;
+  }
+
   /** Call plugin code without letting it throw into the app. */
   function guard<A extends unknown[]>(pluginId: string, what: string, fn: (...args: A) => unknown) {
     return (...args: A) => {
@@ -282,13 +351,17 @@ export function createCorePluginHost(services: CorePluginHostServices): CorePlug
           else await adapter.createNote(path, content);
           noteList = null;
           services.onVaultChanged?.();
+          fileChanged(path);
           return true;
         },
         async edit(path, transform) {
           const ref = await findNote(path);
           if (!ref) return false;
           const changed = await (services.editNote ?? adapterNoteEditor(adapter))(ref.id, transform);
-          if (changed) services.onVaultChanged?.();
+          if (changed) {
+            services.onVaultChanged?.();
+            fileChanged(path);
+          }
           return changed;
         },
         async frontmatter() {
@@ -313,6 +386,7 @@ export function createCorePluginHost(services: CorePluginHostServices): CorePlug
           await adapter.deleteNote(ref.id);
           noteList = null;
           services.onVaultChanged?.();
+          fileChanged(path);
           return true;
         },
         async stats() {
@@ -396,6 +470,42 @@ export function createCorePluginHost(services: CorePluginHostServices): CorePlug
         async setAttachmentData(target, data) {
           if (!adapter.setAttachmentData) throw new Error("This vault cannot store attachment data");
           await adapter.setAttachmentData(target, data);
+        },
+        async listFiles() {
+          if (adapter.listFiles) {
+            return (await adapter.listFiles()).map((f): VaultFile => {
+              const file: VaultFile = { path: f.path, name: f.name, kind: vaultFileKind(f.name, f.path) };
+              if (typeof f.size === "number") file.size = f.size;
+              return file;
+            });
+          }
+          // Without a listing of its own: the notes, and the pictures the vault knows.
+          const [notes, attachments] = await Promise.all([
+            listNotes(),
+            adapter.listAttachments ? adapter.listAttachments().catch(() => []) : Promise.resolve([]),
+          ]);
+          const out: VaultFile[] = notes.map((n) => ({ path: n.path, name: n.name, kind: "note" }));
+          const seen = new Set(out.map((f) => f.path));
+          for (const a of attachments) {
+            if (seen.has(a.target)) continue;
+            seen.add(a.target);
+            out.push({ path: a.target, name: a.name, kind: vaultFileKind(a.name, a.target) });
+          }
+          return out;
+        },
+        onChange(fn) {
+          const entry = { pluginId, fn };
+          changeHandlers.add(entry);
+          syncWatch();
+          return () => {
+            changeHandlers.delete(entry);
+            syncWatch();
+          };
+        },
+        async excludedPatterns() {
+          if (!adapter.excludedPatterns) return [];
+          const patterns = await adapter.excludedPatterns().catch(() => []);
+          return patterns.filter((p): p is string => typeof p === "string" && p.trim() !== "");
         },
       },
 
@@ -501,7 +611,11 @@ export function createCorePluginHost(services: CorePluginHostServices): CorePlug
                 return false;
               }
             },
-            mount: (container, ctx) => v.mount(container, ctx),
+            // A page asked for with `workspace.openFile(path, { page })` goes to the viewer that mounts for that file.
+            mount: (container, ctx) => {
+              const page = ctx.page ?? takePendingPage(ctx.target);
+              return v.mount(container, page ? { ...ctx, page } : ctx);
+            },
           }),
         unregisterAttachmentViewer: (id) => remove("attachmentViewers", key(id)),
       },
@@ -520,7 +634,14 @@ export function createCorePluginHost(services: CorePluginHostServices): CorePlug
       },
 
       workspace: {
-        openFile: (path) => services.openFile(path),
+        openFile: (path, options) => {
+          const page = options?.page;
+          if (typeof page === "number" && Number.isInteger(page) && page >= 1) {
+            pendingPages.set(pageKey(path), { page, at: Date.now() });
+            return services.openFile(path, { ...options, page });
+          }
+          return options ? services.openFile(path, options) : services.openFile(path);
+        },
         openView: (type, state) => (services.openView && views.has(type) ? services.openView(type, state ?? { path: null }) : Promise.resolve(false)),
         closeView: () => services.closeView?.(Array.from(views).filter(([, v]) => v.pluginId === pluginId).map(([type]) => type)),
       },
@@ -557,6 +678,8 @@ export function createCorePluginHost(services: CorePluginHostServices): CorePlug
     for (const type of ownViews) views.delete(type);
     for (let i = postProcessors.length - 1; i >= 0; i--) if (postProcessors[i].pluginId === pluginId) postProcessors.splice(i, 1);
     for (const set of handlers.values()) for (const h of Array.from(set)) if (h.pluginId === pluginId) set.delete(h);
+    for (const h of Array.from(changeHandlers)) if (h.pluginId === pluginId) changeHandlers.delete(h);
+    syncWatch();
     unregisterAllCodeBlockProcessorsForPlugin(pluginId);
     changed({
       commands: keep(contributions.commands),
@@ -604,6 +727,11 @@ export function createCorePluginHost(services: CorePluginHostServices): CorePlug
           report(h.pluginId, `event ${event}`, e);
         }
       }
+      // What the app saved, created or deleted is a vault change for `vault.onChange` too.
+      if (event === "vault-change") noteList = null;
+      else if ((event === "file-save" || event === "file-create" || event === "file-delete") && typeof args[0] === "string") {
+        fileChanged(args[0]);
+      }
     },
     getView: (type) => views.get(type)?.factory,
     findFileView: (path, content) => contributions.fileViews.find((v) => v.match({ path, content })),
@@ -623,7 +751,10 @@ export function createCorePluginHost(services: CorePluginHostServices): CorePlug
     dispose: () => {
       stopLocaleWatch?.();
       stopLocaleWatch = null;
-      return registry.dispose();
+      return registry.dispose().finally(() => {
+        changeHandlers.clear();
+        syncWatch();
+      });
     },
   };
   return host;

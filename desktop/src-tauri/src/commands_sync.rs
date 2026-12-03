@@ -439,12 +439,12 @@ mod tests {
             conflict_copies: vec![
                 ConflictCopy {
                     note: "Daily Notes/Today.md".into(),
-                    copy: "Daily Notes/Today (conflict 2026-11-13 09-00-00).md".into(),
+                    copy: "Daily Notes/Today (conflict 2026-11-13 0900).md".into(),
                     in_vault: true,
                 },
                 ConflictCopy {
                     note: "Inbox.md".into(),
-                    copy: "Inbox (conflict 2026-11-13 09-00-00).md".into(),
+                    copy: "Inbox (conflict 2026-11-13 0900).md".into(),
                     in_vault: false,
                 },
             ],
@@ -460,7 +460,7 @@ mod tests {
         // A copy in the vault comes with a path built from native separators.
         let expected = vault
             .join("Daily Notes")
-            .join("Today (conflict 2026-11-13 09-00-00).md");
+            .join("Today (conflict 2026-11-13 0900).md");
         assert_eq!(
             result.conflict_copies[0].copy_path.as_deref(),
             Some(expected.to_str().unwrap())

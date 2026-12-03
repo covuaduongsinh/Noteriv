@@ -120,14 +120,18 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export function listLocal(vaultPath: string, filter: SyncFilter): Map<string, LocalFile> {
   const out = new Map<string, LocalFile>();
   const unreadable = (what: string, error: unknown) =>
-    new Error(`"${what}" could not be read (${message(error)}), so nothing was synced.`);
+    new Error(
+      what === ''
+        ? t('phone.sync.error.vaultUnreadable', { reason: message(error) })
+        : t('phone.sync.error.unreadable', { name: what, reason: message(error) }),
+    );
 
   const walk = (dirUri: string, prefix: string) => {
     let items: FS.DirItem[];
     try {
       items = FS.listDir(dirUri);
     } catch (error) {
-      throw unreadable(prefix === '' ? 'The vault' : prefix, error);
+      throw unreadable(prefix, error);
     }
     for (const item of items) {
       const rel = prefix === '' ? item.name : `${prefix}/${item.name}`;
@@ -164,11 +168,11 @@ export function listLocal(vaultPath: string, filter: SyncFilter): Map<string, Lo
  */
 async function readSettled(fileUri: string): Promise<{ bytes: Uint8Array; hash: string; stat: LocalFile }> {
   const before = FS.statFile(fileUri);
-  if (before === null) throw new Error('The file is no longer on the phone.');
+  if (before === null) throw new Error(t('phone.sync.error.notOnPhone'));
   const bytes = await FS.readBytes(fileUri);
   const hash = await FS.fileDigest(fileUri);
   if (!sameFile(FS.statFile(fileUri), before) || bytes.length !== before.size) {
-    throw new Error('The file changed while it was being read. It will be synced next time.');
+    throw new Error(t('phone.sync.error.changedWhileReading'));
   }
   return { bytes, hash, stat: before };
 }
@@ -188,7 +192,7 @@ async function writeLocalIfUnchanged(
   const dest = vaultFileUri(vaultPath, rel);
   // A folder under the file's name is not a file that changed: it is in the
   // way. Moving the download onto it would remove the folder and all in it.
-  if (FS.dirExists(dest)) throw new Error('A folder on the phone has the same name, so the file was left on the server.');
+  if (FS.dirExists(dest)) throw new Error(t('phone.sync.error.folderInTheWay'));
   if (!sameFile(FS.statFile(dest), expected)) return null;
 
   // The new content goes beside the note first and takes its place in one
@@ -206,7 +210,7 @@ async function writeLocalIfUnchanged(
     }
     FS.replaceFile(part, dest);
     const now = FS.statFile(dest);
-    if (now === null) throw new Error('The downloaded file could not be read back.');
+    if (now === null) throw new Error(t('phone.sync.error.readBackFailed'));
     return { now, hash };
   } catch (error) {
     FS.deleteFile(part);
@@ -222,7 +226,7 @@ async function writeLocalIfUnchanged(
 function moveToTrashIfUnchanged(vaultPath: string, rel: string, expected: LocalFile): boolean {
   const source = vaultFileUri(vaultPath, rel);
   if (!sameFile(FS.statFile(source), expected)) return false;
-  if (!FS.trashFile(source, vaultPath)) throw new Error('The file could not be moved to the trash.');
+  if (!FS.trashFile(source, vaultPath)) throw new Error(t('phone.sync.error.trashFailed'));
   return true;
 }
 
@@ -249,7 +253,7 @@ export async function loadRecord(recordUri: string, vault: string, remote: strin
 
 export function saveRecord(recordUri: string, record: SyncRecord): void {
   const part = `${recordUri}.part`;
-  if (!FS.writeFile(part, JSON.stringify(record))) throw new Error('it could not be written');
+  if (!FS.writeFile(part, JSON.stringify(record))) throw new Error(t('phone.sync.error.recordNotWritten'));
   FS.replaceFile(part, recordUri);
 }
 
@@ -315,7 +319,7 @@ class Run {
    */
   private unseal(bytes: Uint8Array): Uint8Array {
     if (looksEncrypted(bytes)) {
-      throw new Error('The copy on the server is encrypted, and the phone app cannot read it, so it was left alone.');
+      throw new Error(t('phone.sync.error.remoteEncrypted'));
     }
     return bytes;
   }
@@ -361,7 +365,7 @@ class Run {
       // its answer contradicts its own listing, so send the file plainly.
       await put(this.client, url, bytes, { kind: 'anything' });
     }
-    const missing = 'The file was uploaded but the server does not list it.';
+    const missing = t('phone.sync.error.notListedAfterUpload');
     let uploaded = await statRemote(this.client, this.root, rel);
     if (uploaded === null) throw new Error(missing);
     if (listedSig !== null && listedSig === uploaded.sig) {
@@ -395,7 +399,7 @@ class Run {
 
   private async download(rel: string): Promise<void> {
     const remote = this.remote.get(rel);
-    if (!remote) throw new Error('The file is no longer on the server.');
+    if (!remote) throw new Error(t('phone.sync.error.notOnServer'));
     const bytes = this.unseal(await get(this.client, fileUrl(this.root, rel)));
     await this.placeDownload(rel, bytes, remote);
   }
@@ -408,9 +412,9 @@ class Run {
    */
   private async reconcile(rel: string): Promise<void> {
     const listed = this.local.get(rel);
-    if (!listed) throw new Error('The file is no longer on the phone.');
+    if (!listed) throw new Error(t('phone.sync.error.notOnPhone'));
     const remote = this.remote.get(rel);
-    if (!remote) throw new Error('The file is no longer on the server.');
+    if (!remote) throw new Error(t('phone.sync.error.notOnServer'));
 
     const local = await readSettled(vaultFileUri(this.vaultPath, rel));
     const remoteBytes = this.unseal(await get(this.client, fileUrl(this.root, rel)));
@@ -444,7 +448,7 @@ class Run {
 
     // Save the version that will not keep the name first, so it exists before anything is replaced.
     if ((await writeLocalIfUnchanged(this.vaultPath, copyRel, losingBytes, undefined)) === null) {
-      throw new Error('A conflict copy could not be written.');
+      throw new Error(t('phone.sync.error.conflictCopyFailed'));
     }
     await this.upload(copyRel);
 
@@ -475,7 +479,7 @@ class Run {
         return;
       case 'trashLocal': {
         const expected = this.local.get(rel);
-        if (!expected) throw new Error('The file is no longer on the phone.');
+        if (!expected) throw new Error(t('phone.sync.error.notOnPhone'));
         if (moveToTrashIfUnchanged(this.vaultPath, rel, expected)) {
           delete this.record.files[rel];
           this.outcome.deleted += 1;
@@ -551,7 +555,7 @@ export function sync(
 }
 
 async function syncOnce(vaultPath: string, cfg: WebDavConfig, recordUri: string, filter: SyncFilter): Promise<Outcome> {
-  if (!FS.dirExists(vaultPath)) throw new Error('The vault folder is missing, so nothing was synced.');
+  if (!FS.dirExists(vaultPath)) throw new Error(t('phone.sync.error.vaultMissing'));
 
   const root = rootUrl(cfg);
   const client = buildClient(cfg);
@@ -602,7 +606,7 @@ async function syncOnce(vaultPath: string, cfg: WebDavConfig, recordUri: string,
   try {
     saveRecord(recordUri, run.record);
   } catch (error) {
-    throw new Error(`The record of this sync could not be saved: ${message(error)}`);
+    throw new Error(t('phone.sync.error.recordNotSaved', { reason: message(error) }));
   }
   return run.outcome;
 }
@@ -628,12 +632,12 @@ async function testOnce(cfg: WebDavConfig): Promise<void> {
     if (encrypted) throw new Error(t('phone.webdav.encryptedFolder'));
     return;
   }
-  if (first.status !== 404) throw new Refused(first.status, 'Reaching the remote folder');
+  if (first.status !== 404) throw new Refused(first.status, 'reachFolder');
 
   await ensureRoot(client, cfg);
   const { status } = await propfind(client, url, 0);
   if (status < 200 || status >= 300) {
-    throw new Error(`The remote folder does not exist and could not be created (HTTP ${status}).`);
+    throw new Error(t('phone.sync.error.folderNotCreated', { status }));
   }
 }
 

@@ -2,11 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_BOOKMARKS,
   addGroup,
+  bookmarkKey,
   bookmarkLabel,
+  bookmarkSettings,
+  bookmarksFromSettings,
   groupedBookmarks,
   hasBookmark,
   moveBookmark,
   parseBookmarks,
+  readBookmarkStore,
   removeBookmarkPaths,
   removeBookmark,
   removeGroup,
@@ -14,7 +18,7 @@ import {
   serializeBookmarks,
   toggleBookmarkItem,
   type BookmarkStore,
-} from "../bookmarks";
+} from "../src/bookmark-store";
 
 const file = (target: string, group?: string) => ({ kind: "file" as const, target, ...(group ? { group } : {}) });
 
@@ -89,12 +93,56 @@ describe("bookmark store", () => {
     expect(parseBookmarks('{"items":[{"kind":"file","target":"/v/A.md","group":"New"}]}').groups).toEqual(["New"]);
   });
 
+  it("reads the older plain list of notes as note bookmarks", () => {
+    expect(parseBookmarks('["/v/A.md","/v/B.md","/v/A.md",3]')).toEqual({ items: [file("/v/A.md"), file("/v/B.md")], groups: [] });
+    expect(readBookmarkStore(["id-1"])).toEqual({ items: [file("id-1")], groups: [] });
+    expect(readBookmarkStore("nonsense")).toEqual(EMPTY_BOOKMARKS);
+  });
+
   it("names each kind for the list", () => {
     expect(bookmarkLabel(file("/v/Projects/Plan.md"), "/v")).toEqual({ name: "Plan", detail: "Projects" });
     expect(bookmarkLabel(file("/v/Inbox.md"), "/v")).toEqual({ name: "Inbox", detail: "" });
-    expect(bookmarkLabel({ kind: "folder", target: "/v/Projects" }, "/v")).toEqual({ name: "Projects", detail: "Folder" });
-    expect(bookmarkLabel({ kind: "search", target: "tag:#work" }, "/v")).toEqual({ name: "tag:#work", detail: "Search" });
+    expect(bookmarkLabel({ kind: "folder", target: "/v/Projects" }, "/v")).toEqual({ name: "Projects", detail: "" });
+    expect(bookmarkLabel({ kind: "search", target: "tag:#work" }, "/v")).toEqual({ name: "tag:#work", detail: "" });
     expect(bookmarkLabel({ kind: "heading", target: "/v/Plan.md#Next steps" }, "/v")).toEqual({ name: "Next steps", detail: "Plan" });
+    expect(bookmarkLabel(file("C:\\Notes\\Work\\Plan.md"), "C:\\Notes")).toEqual({ name: "Plan", detail: "Work" });
+  });
+
+  it("names a bookmark kept by note id through the path it gives", () => {
+    const paths: Record<string, string> = { n1: "Projects/Plan.md" };
+    const pathOf = (id: string) => paths[id] ?? null;
+    expect(bookmarkLabel(file("n1"), "", pathOf)).toEqual({ name: "Plan", detail: "Projects" });
+    expect(bookmarkLabel({ kind: "heading", target: "n1#Goals" }, "", pathOf)).toEqual({ name: "Goals", detail: "Plan" });
+    expect(bookmarkLabel(file("gone"), "", pathOf)).toBeNull();
+    expect(bookmarkKey({ kind: "heading", target: "n1#Goals" })).toBe("n1");
+    expect(bookmarkKey({ kind: "search", target: "n1" })).toBeNull();
+  });
+});
+
+describe("bookmarks in a vault's settings", () => {
+  it("reads the older plain list alone as note bookmarks", () => {
+    expect(bookmarksFromSettings(undefined, ["n1", "n2", "n1"])).toEqual({ items: [file("n1"), file("n2")], groups: [] });
+    expect(bookmarksFromSettings(undefined, undefined)).toEqual(EMPTY_BOOKMARKS);
+  });
+
+  it("keeps groups and other kinds, and lets the plain list say which notes are bookmarked", () => {
+    const stored: BookmarkStore = {
+      groups: ["Work"],
+      items: [file("n1", "Work"), { kind: "heading", target: "n1#Goals" }, file("n2")],
+    };
+    // An app that only knows the list removed n2 and added n3.
+    expect(bookmarksFromSettings(stored, ["n1", "n3"])).toEqual({
+      groups: ["Work"],
+      items: [file("n1", "Work"), { kind: "heading", target: "n1#Goals" }, file("n3")],
+    });
+    expect(bookmarksFromSettings(stored, undefined)).toEqual(stored);
+  });
+
+  it("writes both forms, and reads them back to the same store", () => {
+    const store: BookmarkStore = { groups: ["Work"], items: [file("n1", "Work"), { kind: "search", target: "q" }, file("n2")] };
+    const settings = bookmarkSettings(store);
+    expect(settings.bookmarks).toEqual(["n1", "n2"]);
+    expect(bookmarksFromSettings(JSON.parse(JSON.stringify(settings.bookmarkStore)), settings.bookmarks)).toEqual(store);
   });
 });
 

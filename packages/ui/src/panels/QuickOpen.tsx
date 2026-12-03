@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import type { NoteRef } from "@noteriv/core/vault-adapter";
+import type { NoteRef, VaultAdapter } from "@noteriv/core/vault-adapter";
+import { aliasesOf } from "./BacklinksPanel";
 import { t } from "../i18n";
 import { useLocale } from "../i18n/react";
 
@@ -26,6 +27,22 @@ export interface QuickOpenProps {
   onSelect: (id: string) => void;
   onClose: () => void;
   labels?: Partial<QuickOpenLabels>;
+}
+
+/**
+ * `loadAliases` from an adapter that lists every note's front matter head in one request (the web app's). Undefined
+ * when it cannot: reading every note for its aliases is too much for a dialog opened by a keystroke.
+ */
+export function aliasesFromHeads(adapter: VaultAdapter): QuickOpenProps["loadAliases"] {
+  if (!adapter.frontmatterHeads) return undefined;
+  return async () => {
+    const found = new Map<string, string[]>();
+    for (const { ref, head } of (await adapter.frontmatterHeads?.()) ?? []) {
+      const names = aliasesOf(head, ref.name.replace(/\.md$/i, ""));
+      if (names.length > 0) found.set(ref.id, names);
+    }
+    return found;
+  };
 }
 
 export default function QuickOpen({ load, loadAliases, onSelect, onClose, labels }: QuickOpenProps) {

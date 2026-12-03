@@ -1,4 +1,4 @@
-import type { PluginApi } from "@noteriv/plugin-api";
+import type { OpenFileOptions, PluginApi, VaultFileKind } from "@noteriv/plugin-api";
 import { listMarkdown, noteTitle } from "../shared/vault";
 import { wikiLinkNote } from "./card-logic";
 
@@ -11,13 +11,26 @@ export interface CanvasPdfJs {
 
 /** Everything the canvas reads or opens outside its own document. */
 export interface CanvasServices {
-  /** Every note, for the "add note" picker and the folder picker. */
+  /** Every note, for the folder picker (and the file picker where the vault cannot list its other files). */
   notes(): Promise<{ path: string; name: string }[]>;
+  /**
+   * Every file of the vault for the file picker: notes, pictures, PDFs, sound and video. Absent, or resolving null,
+   * where the vault cannot list them: the picker lists the notes.
+   */
+  files?(): Promise<{ path: string; name: string; kind: VaultFileKind }[] | null>;
   /** A file node's note, from any reference it may hold (vault path, web note id, desktop absolute path). */
   note(ref: string): Promise<{ path: string; name: string; content: string } | null>;
+  /**
+   * Calls `listener` with the vault path of each file changed elsewhere (another tab, another program), so a note
+   * card shows the note as it is now. Returns the function that stops it. Absent: cards are read once.
+   */
+  onFileChange?(listener: (path: string) => void): () => void;
   openNote(ref: string): void;
-  /** Opens a file card's file in the app: its note, or another file of the vault. Resolves false when it cannot. */
-  openFile(ref: string): Promise<boolean>;
+  /**
+   * Opens a file card's file in the app: its note, or another file of the vault (a PDF at `options.page` where the
+   * viewer can). Resolves false when it cannot.
+   */
+  openFile(ref: string, options?: OpenFileOptions): Promise<boolean>;
   /** Opens the note a `[[wiki link]]` in a note card points at. */
   openWikiLink(target: string): void;
   /** Opens a web page outside the app (a browser tab on web, the system browser on desktop). */
@@ -37,6 +50,9 @@ export interface CanvasServices {
 export interface CanvasLabels {
   searchNotes: string;
   noMatchingNotes: string;
+  /** The file picker, when it lists every file of the vault. */
+  searchFiles: string;
+  noMatchingFiles: string;
   noteNotFound: string;
   pickImage: string;
   upload: string;
@@ -184,20 +200,28 @@ export function pluginCanvasServices(api: PluginApi): CanvasServices {
   const notes = async () => (await listMarkdown(api.vault)).map((path) => ({ path, name: noteTitle(path) }));
   return {
     notes,
+    async files() {
+      if (typeof api.vault.listFiles !== "function") return null;
+      return (await api.vault.listFiles()).map((f) => ({ path: f.path, name: f.name, kind: f.kind }));
+    },
     async note(ref) {
       const path = await api.vault.resolve(ref);
       if (!path) return null;
       const content = await api.vault.read(path);
       return content === null ? null : { path, name: noteTitle(path), content };
     },
+    onFileChange(listener) {
+      return typeof api.vault.onChange === "function" ? api.vault.onChange(listener) : () => {};
+    },
     openNote(ref) {
       void api.vault.resolve(ref).then((path) => {
         if (path) void api.workspace.openFile(path);
       });
     },
-    async openFile(ref) {
+    async openFile(ref, options) {
       const note = await api.vault.resolve(ref).catch(() => null);
-      return api.workspace.openFile(note ?? ref).catch(() => false);
+      const path = note ?? ref;
+      return (options ? api.workspace.openFile(path, options) : api.workspace.openFile(path)).catch(() => false);
     },
     openWikiLink(target) {
       void notes()

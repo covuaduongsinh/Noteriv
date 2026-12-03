@@ -1,7 +1,9 @@
 /**
- * Bookmarks: notes, folders, searches and headings kept close at hand, and
- * the groups they are sorted into. Stored per vault in
- * `.noteriv/bookmarks.json`.
+ * Bookmarks: notes, folders, searches and headings kept close at hand, and the groups they are sorted into.
+ *
+ * A bookmark's target is a key the app gives it: the desktop app uses full paths (stored in the vault's
+ * `.noteriv/bookmarks.json` as paths from the top of the vault), the web app note ids (stored in the vault's
+ * settings). A heading is `key#Heading text`; a search is the query itself.
  */
 
 import { fromVaultRelative, isAbsolutePath, toVaultRelative } from "./vault-paths";
@@ -10,10 +12,7 @@ export type BookmarkKind = "file" | "folder" | "search" | "heading";
 
 export interface Bookmark {
   kind: BookmarkKind;
-  /**
-   * What it points at: a full path for a file or folder, the query for a
-   * search, and `path#Heading text` for a heading.
-   */
+  /** What it points at: a key (path or id) for a file or folder, the query for a search, `key#Heading text` for a heading. */
   target: string;
   /** The group it is filed under, or none for the top of the list. */
   group?: string;
@@ -29,8 +28,7 @@ export const EMPTY_BOOKMARKS: BookmarkStore = { items: [], groups: [] };
 
 const KINDS: BookmarkKind[] = ["file", "folder", "search", "heading"];
 
-/** Read a store from its file's text. Anything unreadable gives an empty store. */
-/** Where a bookmark's path ends: a heading bookmark is `path#Heading text`. */
+/** Where a bookmark's key ends: a heading bookmark is `key#Heading text`. */
 function splitTarget(bookmark: Bookmark): { path: string; rest: string } {
   if (bookmark.kind !== "heading") return { path: bookmark.target, rest: "" };
   const hash = bookmark.target.indexOf("#");
@@ -39,38 +37,50 @@ function splitTarget(bookmark: Bookmark): { path: string; rest: string } {
     : { path: bookmark.target.slice(0, hash), rest: bookmark.target.slice(hash) };
 }
 
+/** The note or folder a bookmark is on (its key), or null for a search. */
+export function bookmarkKey(bookmark: Bookmark): string | null {
+  return bookmark.kind === "search" ? null : splitTarget(bookmark).path;
+}
+
 /**
- * Read the vault's bookmarks file. Paths in it are from the top of the
- * vault; `vaultPath` turns them into full paths. A full path, from a file
- * written before paths were stored that way, is kept as it is.
+ * A store from stored data, whatever its age: `{ items, groups }`, or a plain list of keys (the older form, each a
+ * note bookmark). Anything else gives an empty store. With `vaultPath`, paths from the top of the vault become full
+ * paths; a full path, from a file written before paths were stored that way, is kept as it is.
  */
+export function readBookmarkStore(raw: unknown, vaultPath?: string): BookmarkStore {
+  if (Array.isArray(raw)) raw = { items: raw.map((target) => ({ kind: "file", target })) };
+  if (!raw || typeof raw !== "object") return { items: [], groups: [] };
+  const data = raw as { items?: unknown; groups?: unknown };
+  const groups: string[] = Array.isArray(data.groups)
+    ? data.groups.filter((g: unknown): g is string => typeof g === "string" && g.trim() !== "")
+    : [];
+  const items: Bookmark[] = [];
+  for (const item of Array.isArray(data.items) ? data.items : []) {
+    if (!item || typeof item.target !== "string" || !item.target || !KINDS.includes(item.kind)) continue;
+    const bookmark: Bookmark = { kind: item.kind, target: item.target };
+    if (vaultPath && bookmark.kind !== "search") {
+      const { path, rest } = splitTarget(bookmark);
+      if (!isAbsolutePath(path)) {
+        const full = fromVaultRelative(path, vaultPath);
+        // A path that points out of the vault is not a bookmark in it.
+        if (!full) continue;
+        bookmark.target = full + rest;
+      }
+    }
+    if (typeof item.group === "string" && item.group) {
+      bookmark.group = item.group;
+      if (!groups.includes(item.group)) groups.push(item.group);
+    }
+    if (!items.some((b) => sameBookmark(b, bookmark))) items.push(bookmark);
+  }
+  return { items, groups: [...new Set(groups)] };
+}
+
+/** Read the vault's bookmarks file. Anything unreadable gives an empty store. */
 export function parseBookmarks(text: string | null | undefined, vaultPath?: string): BookmarkStore {
   if (!text) return { items: [], groups: [] };
   try {
-    const raw = JSON.parse(text);
-    const groups: string[] = Array.isArray(raw?.groups)
-      ? raw.groups.filter((g: unknown): g is string => typeof g === "string" && g.trim() !== "")
-      : [];
-    const items: Bookmark[] = [];
-    for (const item of Array.isArray(raw?.items) ? raw.items : []) {
-      if (!item || typeof item.target !== "string" || !KINDS.includes(item.kind)) continue;
-      const bookmark: Bookmark = { kind: item.kind, target: item.target };
-      if (vaultPath && bookmark.kind !== "search") {
-        const { path, rest } = splitTarget(bookmark);
-        if (!isAbsolutePath(path)) {
-          const full = fromVaultRelative(path, vaultPath);
-          // A path that points out of the vault is not a bookmark in it.
-          if (!full) continue;
-          bookmark.target = full + rest;
-        }
-      }
-      if (typeof item.group === "string" && item.group) {
-        bookmark.group = item.group;
-        if (!groups.includes(item.group)) groups.push(item.group);
-      }
-      if (!items.some((b) => sameBookmark(b, bookmark))) items.push(bookmark);
-    }
-    return { items, groups: [...new Set(groups)] };
+    return readBookmarkStore(JSON.parse(text), vaultPath);
   } catch {
     return { items: [], groups: [] };
   }
@@ -86,6 +96,32 @@ export function serializeBookmarks(store: BookmarkStore, vaultPath?: string): st
     return relative === null ? bookmark : { ...bookmark, target: relative + rest };
   });
   return JSON.stringify({ items, groups: store.groups }, null, 2);
+}
+
+/**
+ * The store from a vault's settings, where `stored` is the `{ items, groups }` object and `list` the older plain list
+ * of bookmarked notes, which is still written for apps that only know it. When both are there the list says which
+ * notes are bookmarked, since such an app may have changed it since: notes gone from it are dropped, new ones added at
+ * the end.
+ */
+export function bookmarksFromSettings(stored: unknown, list: unknown): BookmarkStore {
+  const store = readBookmarkStore(stored);
+  if (!Array.isArray(list)) return store;
+  const keys = [...new Set(list.filter((k): k is string => typeof k === "string" && k !== ""))];
+  if (stored === undefined || stored === null) return readBookmarkStore(keys);
+  const items = store.items.filter((b) => b.kind !== "file" || keys.includes(b.target));
+  for (const key of keys) {
+    if (!items.some((b) => b.kind === "file" && b.target === key)) items.push({ kind: "file", target: key });
+  }
+  return { ...store, items };
+}
+
+/** What a vault's settings hold for `store`: the whole store, and the older plain list of bookmarked notes. */
+export function bookmarkSettings(store: BookmarkStore): { bookmarks: string[]; bookmarkStore: BookmarkStore } {
+  return {
+    bookmarks: store.items.filter((b) => b.kind === "file").map((b) => b.target),
+    bookmarkStore: { items: store.items, groups: store.groups },
+  };
 }
 
 function sameBookmark(a: Bookmark, b: Bookmark): boolean {
@@ -146,9 +182,7 @@ export function renameBookmarkPaths(store: BookmarkStore, oldPath: string, newPa
   let changed = false;
   const items = store.items.map((b) => {
     if (b.kind === "search") return b;
-    const hash = b.kind === "heading" ? b.target.indexOf("#") : -1;
-    const path = hash >= 0 ? b.target.slice(0, hash) : b.target;
-    const rest = hash >= 0 ? b.target.slice(hash) : "";
+    const { path, rest } = splitTarget(b);
     const next = moved(path);
     if (next === path) return b;
     changed = true;
@@ -161,11 +195,7 @@ export function renameBookmarkPaths(store: BookmarkStore, oldPath: string, newPa
 export function removeBookmarkPaths(store: BookmarkStore, deletedPath: string): BookmarkStore {
   const gone = (path: string) =>
     path === deletedPath || path.startsWith(deletedPath + "/") || path.startsWith(deletedPath + "\\");
-  const items = store.items.filter((b) => {
-    if (b.kind === "search") return true;
-    const hash = b.kind === "heading" ? b.target.indexOf("#") : -1;
-    return !gone(hash >= 0 ? b.target.slice(0, hash) : b.target);
-  });
+  const items = store.items.filter((b) => b.kind === "search" || !gone(splitTarget(b).path));
   return items.length === store.items.length ? store : { ...store, items };
 }
 
@@ -180,16 +210,23 @@ export function groupedBookmarks(store: BookmarkStore): { group: string | null; 
   return sections;
 }
 
-/** What a bookmark is called in the list, and the smaller line under it. */
-export function bookmarkLabel(bookmark: Bookmark, vaultPath: string): { name: string; detail: string } {
-  if (bookmark.kind === "search") return { name: bookmark.target, detail: "Search" };
-  const hash = bookmark.kind === "heading" ? bookmark.target.indexOf("#") : -1;
-  const path = hash >= 0 ? bookmark.target.slice(0, hash) : bookmark.target;
-  const relative = path.startsWith(vaultPath) ? path.slice(vaultPath.length).replace(/^[\\/]/, "") : path;
-  const fileName = (relative.replace(/\\/g, "/").split("/").pop() || relative).replace(/\.(md|markdown)$/i, "");
-  if (bookmark.kind === "heading") {
-    return { name: bookmark.target.slice(hash + 1), detail: fileName };
-  }
-  const folder = relative.replace(/\\/g, "/").split("/").slice(0, -1).join("/");
-  return { name: fileName, detail: bookmark.kind === "folder" ? "Folder" : folder };
+/**
+ * What a bookmark is called in the list, and the smaller line under it (a note's folder, a heading's note; empty for
+ * a folder or a search, which the list marks by kind). `pathOf` turns a key that is not a path (the web app's note
+ * ids) into the path inside the vault; when it gives null the thing is gone, and so is the label.
+ */
+export function bookmarkLabel(
+  bookmark: Bookmark,
+  vaultPath: string,
+  pathOf?: (key: string) => string | null
+): { name: string; detail: string } | null {
+  if (bookmark.kind === "search") return { name: bookmark.target, detail: "" };
+  const { path: key, rest } = splitTarget(bookmark);
+  const path = pathOf ? pathOf(key) : key;
+  if (path === null) return null;
+  const relative = vaultPath && path.startsWith(vaultPath) ? path.slice(vaultPath.length).replace(/^[\\/]/, "") : path;
+  const parts = relative.replace(/\\/g, "/").split("/");
+  const fileName = (parts.pop() || relative).replace(/\.(md|markdown)$/i, "");
+  if (bookmark.kind === "heading") return { name: rest.slice(1) || fileName, detail: rest ? fileName : "" };
+  return { name: fileName, detail: bookmark.kind === "folder" ? "" : parts.join("/") };
 }

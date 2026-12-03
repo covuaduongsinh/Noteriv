@@ -457,7 +457,14 @@ pub(crate) fn move_to_trash_if_unchanged(
     Ok(true)
 }
 
-/// "Folder/Note.md" becomes "Folder/Note (conflict 2026-11-12 14-30-05).md",
+/// The time part of a conflict copy's name: `2026-11-12 1430`, in UTC, the
+/// form git sync, the web server, the phone and `conflictCopyPath` in
+/// packages/core/src/conflict-copy.ts all write.
+pub(crate) fn conflict_stamp(now: chrono::DateTime<chrono::Utc>) -> String {
+    now.format("%Y-%m-%d %H%M").to_string()
+}
+
+/// "Folder/Note.md" becomes "Folder/Note (conflict 2026-11-12 1430).md",
 /// with a number added if that name is taken too.
 pub(crate) fn conflict_rel(rel: &str, stamp: &str, taken: &dyn Fn(&str) -> bool) -> String {
     let (dir, name) = match rel.rfind('/') {
@@ -1395,7 +1402,7 @@ impl Run<'_> {
             return Ok(());
         }
 
-        let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string();
+        let stamp = conflict_stamp(chrono::Utc::now());
         let copy_rel = {
             let vault = self.vault;
             let remote_files = self.remote;
@@ -2200,10 +2207,21 @@ mod tests {
     #[test]
     fn conflict_copies_get_a_name_next_to_the_note() {
         let free = |_: &str| false;
+        // The shared form (packages/core/src/conflict-copy.ts): UTC, hours and minutes.
+        let at = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 11, 21, 14, 30, 5).unwrap();
+        assert_eq!(conflict_stamp(at), "2026-11-21 1430");
         assert_eq!(
-            conflict_rel("Note.md", "2026-11-12 14-30-05", &free),
-            "Note (conflict 2026-11-12 14-30-05).md"
+            conflict_rel("Note.md", &conflict_stamp(at), &free),
+            "Note (conflict 2026-11-21 1430).md"
         );
+        let first_taken = |name: &str| name == "Note (conflict 2026-11-21 1430).md";
+        assert_eq!(
+            conflict_rel("Note.md", &conflict_stamp(at), &first_taken),
+            "Note (conflict 2026-11-21 1430 2).md"
+        );
+        let late = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 1, 2, 3, 4, 59).unwrap();
+        assert_eq!(conflict_stamp(late), "2026-01-02 0304");
+        assert_eq!(conflict_rel(".hidden", "S", &free), ".hidden (conflict S)");
         assert_eq!(
             conflict_rel("Daily Notes/v1.2 plan.md", "S", &free),
             "Daily Notes/v1.2 plan (conflict S).md"

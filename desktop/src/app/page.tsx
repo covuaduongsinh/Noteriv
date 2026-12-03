@@ -39,7 +39,7 @@ import "@/styles/bookmarks.css";
 import { createDesktopVaultAdapter } from "@/lib/desktopVaultAdapter";
 import { createDesktopImageLoader, createDesktopImageDrop, createDesktopFileLister } from "@/lib/ui-hooks";
 import { bumpEmbedVersion, getEmbedVersion, setEmbedSource, setLocalImageLoader, setPostProcessorRunner } from "@noteriv/ui/markdown/vault-hooks";
-import { baseName, refFromAbsolutePath, relativeVaultPath, toPosixPath } from "@noteriv/core/vault-adapter";
+import { baseName, relativeVaultPath, toPosixPath } from "@noteriv/core/vault-adapter";
 import { notesMovedByRename, resolveLinkTarget, rewriteLinksForMoves, updateLinksAfterMove } from "@noteriv/core/link-rename";
 import { anchorLine, parseLinkTarget, type Anchor } from "@noteriv/core/note-embed";
 import {
@@ -81,7 +81,7 @@ import ConfirmDialogHost, { confirmDialog } from "@/components/ConfirmDialog";
 import { pageTakesOutsideDrops, refuseStrayDrops } from "@/lib/outside-drops";
 import { newNoteFolder, nextTimestampName } from "@/lib/file-list";
 import { setLinkPrefs, setVaultPrefs } from "@/lib/vault-prefs";
-import { invalidateVaultIndex, loadVaultIndex } from "@/lib/vault-index";
+import { findNoteByAlias, invalidateVaultIndex, loadVaultIndex } from "@/lib/vault-index";
 import { unfoldAll } from "@codemirror/language";
 import { foldAllHeadingsAndLists } from "@/lib/editor-extensions";
 import {
@@ -128,8 +128,9 @@ import {
   renameBookmarkPaths,
   serializeBookmarks,
   toggleBookmarkItem,
+  type Bookmark,
   type BookmarkStore,
-} from "@/lib/bookmarks";
+} from "@noteriv/core/bookmark-store";
 import { getRandomNote } from "@/lib/random-note";
 import { saveSnapshot } from "@/lib/file-recovery";
 import { DesktopPluginStore, PLUGIN_APP_VERSION, toSandboxRecord, type DesktopPlugin } from "@/lib/plugin-api";
@@ -416,11 +417,6 @@ function Home() {
   const onImageDrop = useMemo(
     () => (activeVaultPath ? createDesktopImageDrop(activeVaultPath) : undefined),
     [activeVaultPath]
-  );
-  const bookmarkedNotes = useMemo(
-    // The shared panel lists notes; folders, searches and headings bookmarked elsewhere stay in the file untouched.
-    () => bookmarks.items.filter((b) => b.kind === "file").map((b) => refFromAbsolutePath(activeVaultPath, b.target)),
-    [bookmarks, activeVaultPath]
   );
   const [frontmatterCollapsed, setFrontmatterCollapsed] = useState(true);
   // Saved layouts ("workspaces") of the vault, from .noteriv/workspaces.json.
@@ -2176,9 +2172,45 @@ function Home() {
       const from = current ? relativeVaultPath(activeVault.path, current) : "";
       const path = resolveLinkTarget(parsed.note, from, rels);
       const match = path ? files[rels.indexOf(path)] : undefined;
-      if (match) await openFileAtLine(match.filePath, undefined, anchor);
+      // No note by that name or path: `[[Alias]]` names the note that has it among its `aliases` (from the vault
+      // index, read once for the whole vault, not note by note).
+      const byAlias = match ? null : findNoteByAlias(await loadVaultIndex(activeVault.path), parsed.note);
+      const filePath = match?.filePath ?? byAlias?.filePath;
+      if (filePath) await openFileAtLine(filePath, undefined, anchor);
     },
     [activeVault, openFileAtLine, jumpIfPending]
+  );
+
+  /** Opens what a bookmark points at: a note, a heading in one, a folder in the file list, or the search panel. */
+  const openBookmark = useCallback(
+    (bookmark: Bookmark) => {
+      if (bookmark.kind === "file") {
+        void openFile(bookmark.target);
+      } else if (bookmark.kind === "heading") {
+        const hash = bookmark.target.indexOf("#");
+        if (hash === -1) void openFile(bookmark.target);
+        else void openFileAtLine(bookmark.target.slice(0, hash), undefined, { heading: bookmark.target.slice(hash + 1), block: null });
+      } else if (bookmark.kind === "folder") {
+        // Open the folder, and the folders it is inside, in the file list.
+        const root = activeVault?.path ?? "";
+        setExpandedFolders((prev) => {
+          const next = new Set(prev);
+          let path = bookmark.target;
+          while (path.length > root.length) {
+            next.add(path);
+            path = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+          }
+          return [...next];
+        });
+        setSidebarCollapsed(false);
+        manualSidebarCollapsedRef.current = false;
+        sidebarCollapsedRef.current = false;
+      } else {
+        // The shared search panel does not take a starting query yet: it opens empty.
+        setShowVaultSearch(true);
+      }
+    },
+    [openFile, openFileAtLine, activeVault]
   );
 
   // `![[…]]` embeds read notes through this window: an open tab's text (unsaved edits included), else the file.
@@ -3281,7 +3313,7 @@ function Home() {
           <BacklinksPanel
             adapter={vaultAdapter}
             noteId={currentTab.filePath}
-            onNoteOpen={openFile}
+            onNoteOpen={(filePath, line) => void openFileAtLine(filePath, line)}
             onClose={() => setShowBacklinks(false)}
             editNote={editNoteInTabs}
           />
@@ -3313,12 +3345,13 @@ function Home() {
           onNoteSelect={openFile}
           visible={showTagPane}
         />
-        {(bookmarkedNotes.length > 0 || showTagPane) && (
+        {(bookmarks.items.length > 0 || bookmarks.groups.length > 0 || showTagPane) && (
           <BookmarksPanel
-            notes={bookmarkedNotes}
-            currentNoteId={activeTab}
-            onNoteSelect={openFile}
-            onBookmarkRemove={(f) => setBookmarks((b) => toggleBookmarkItem(b, "file", f))}
+            store={bookmarks}
+            vaultPath={activeVault?.path ?? ""}
+            currentTarget={activeTab}
+            onOpen={openBookmark}
+            onChange={setBookmarks}
             labels={{ hint: t("desktop.bookmarks.hint") }}
           />
         )}

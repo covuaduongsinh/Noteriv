@@ -52,3 +52,35 @@ describe("desktop vault adapter: frontmatterHeads", () => {
     expect(readProperties(heads[1].head).hasBlock).toBe(true);
   });
 });
+
+describe("desktop vault adapter: plugin extras", () => {
+  it("lists every file of the vault folder as vault paths, in one call", async () => {
+    const asked: string[] = [];
+    scope.window = {
+      electronAPI: {
+        listVaultFiles: async (dir: string) => {
+          asked.push(dir);
+          return ["Plan.md", "docs/paper.pdf", "rec/memo.mp3"];
+        },
+      },
+    };
+    expect(await createDesktopVaultAdapter("/v").listFiles!()).toEqual([
+      { path: "Plan.md", name: "Plan.md" },
+      { path: "docs/paper.pdf", name: "paper.pdf" },
+      { path: "rec/memo.mp3", name: "memo.mp3" },
+    ]);
+    expect(asked).toEqual(["/v"]);
+  });
+
+  it("gives an empty list when the listing fails, and the excluded files the app last loaded", async () => {
+    scope.window = { electronAPI: { listVaultFiles: async () => Promise.reject(new Error("denied")) } };
+    expect(await createDesktopVaultAdapter("/v").listFiles!()).toEqual([]);
+    const { setVaultPrefs } = await import("../vault-prefs");
+    setVaultPrefs({ excludedFiles: "Archive\n# note\n*.tmp" });
+    try {
+      expect(await createDesktopVaultAdapter("/v").excludedPatterns!()).toEqual(["Archive", "*.tmp"]);
+    } finally {
+      setVaultPrefs({});
+    }
+  });
+});

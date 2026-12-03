@@ -1,4 +1,5 @@
 import type { NoteBacklink, NoteRef, NoteSearchHit, VaultAdapter } from "@noteriv/core/vault-adapter";
+import type { PluginHostVaultAdapter } from "@noteriv/ui/plugins";
 import { ApiError, apiErrorCode, webApi, type ApiBacklink, type ApiNoteSummary } from "./webApi";
 import { contentHash } from "./content-hash";
 
@@ -15,7 +16,7 @@ function splitPath(path: string): { dir: string; name: string } {
  * like the filesystem does on desktop (a daily note in `Daily/` works in a vault that has no `Daily` folder yet);
  * rename only accepts a destination folder that already exists.
  */
-export function createWebVaultAdapter(vaultId: string): VaultAdapter {
+export function createWebVaultAdapter(vaultId: string): VaultAdapter & PluginHostVaultAdapter {
   /** An attachment target is its download URL (`/api/v1/vaults/<v>/attachments/<id>/download`) or, in older documents, its id. */
   const attachmentIdOf = (target: string) => target.match(/\/attachments\/([^/?#]+)\/download/)?.[1] ?? target;
   const attachmentDownloadUrl = (target: string) =>
@@ -227,6 +228,21 @@ export function createWebVaultAdapter(vaultId: string): VaultAdapter {
 
     async setAttachmentData(target, data) {
       await webApi.attachments.updateMetadata(vaultId, attachmentIdOf(target), data);
+    },
+
+    // Plugins (`vault.listFiles`): the notes, and every attachment (kept outside the note tree). An attachment's path
+    // is its download URL with `#<file name>` after it, so a canvas card can tell a PDF from a recording; the server
+    // never sees the part after `#`, and attachmentUrl/readAttachment/getAttachmentData take it as it is.
+    async listFiles() {
+      const [index, { attachments }] = await Promise.all([webApi.vaults.index(vaultId), webApi.attachments.list(vaultId)]);
+      return [
+        ...index.notes.map((n: ApiNoteSummary) => ({ path: n.path, name: n.name, size: n.sizeBytes })),
+        ...attachments.map((a) => ({
+          path: `${webApi.attachments.downloadUrl(vaultId, a.id)}#${encodeURIComponent(a.filename)}`,
+          name: a.filename,
+          size: a.size,
+        })),
+      ];
     },
 
     async getSettings() {

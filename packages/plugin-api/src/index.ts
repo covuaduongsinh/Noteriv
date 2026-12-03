@@ -11,7 +11,7 @@
  * here; the sandbox offers the mirrored-HTML subset that existed before v1 (see the spec, "Sandbox subset").
  */
 
-export const PLUGIN_API_VERSION = "1.0.0-draft.11";
+export const PLUGIN_API_VERSION = "1.0.0-draft.12";
 
 // ─── Permissions (community tier) ───
 
@@ -70,6 +70,24 @@ export interface AttachmentInfo {
   name: string;
 }
 
+/** What a file of the vault is, from its name: the kinds a plugin can show (a note, a picture, a player, a PDF). */
+export type VaultFileKind = "note" | "image" | "audio" | "video" | "pdf" | "other";
+
+/** One file of the vault, a note or any other file (`vault.listFiles`). */
+export interface VaultFile {
+  /**
+   * What to keep in a document and pass back to `read` (a note), `readAttachment`, `attachmentUrl` and
+   * `workspace.openFile`: the vault-relative path. On web, files other than notes are attachments, kept outside the
+   * note tree: their download URL followed by `#<file name>`, so the name (and its extension) stays readable.
+   */
+  path: string;
+  /** File name, extension included. */
+  name: string;
+  kind: VaultFileKind;
+  /** Bytes, when the host knows it (web attachments); absent otherwise. */
+  size?: number;
+}
+
 export interface VaultApi {
   read(path: string): Promise<string | null>;
   /** Creates the note (and any missing folders) when it does not exist. */
@@ -121,6 +139,23 @@ export interface VaultApi {
    */
   getAttachmentData(target: string): Promise<unknown>;
   setAttachmentData(target: string, data: unknown): Promise<void>;
+  /**
+   * Core tier only (absent in the sandbox: check before calling). Every file of the vault, notes and other files
+   * (pictures, PDFs, recordings…). A host that cannot list the other files gives the notes and the pictures it knows.
+   */
+  listFiles?(): Promise<VaultFile[]>;
+  /**
+   * Core tier only (absent in the sandbox). Calls `handler` with the vault path of a file that was created, changed or
+   * deleted: through this API, saved in the app, or (desktop) changed on disk by another program. Web does not hear of
+   * changes made in another browser. Returns the function that stops it; the host also stops it when the plugin stops.
+   */
+  onChange?(handler: (path: string) => void): () => void;
+  /**
+   * Core tier only (absent in the sandbox). The vault's "Excluded files" patterns, one per entry: a folder or file
+   * path from the top of the vault ("Archive", "Templates/Old.md"), or `*.ext`. Empty when the host has no such
+   * setting (web).
+   */
+  excludedPatterns?(): Promise<string[]>;
 }
 
 // ─── Editor ───
@@ -260,6 +295,8 @@ export interface AttachmentViewerContext {
   target: string;
   /** File name, for titles and exports. */
   name: string;
+  /** The 1-based page to show first (a PDF), when the file was opened with `workspace.openFile(path, { page })`. */
+  page?: number;
   close(): void;
 }
 
@@ -341,9 +378,18 @@ export interface EventsApi {
 
 // ─── Workspace, settings, app ───
 
+export interface OpenFileOptions {
+  /**
+   * The 1-based page of a PDF to show. Core tier only: handed to the attachment viewer that opens the file
+   * (`AttachmentViewerContext.page`) when it mounts for it; ignored for other files, by a viewer that does not read
+   * it, and when the file is already open.
+   */
+  page?: number;
+}
+
 export interface WorkspaceApi {
-  /** Open a note in a tab. Resolves false when the path does not exist. */
-  openFile(path: string): Promise<boolean>;
+  /** Open a note (or, where the host can, another file of the vault) in a tab. Resolves false when the path does not exist. */
+  openFile(path: string, options?: OpenFileOptions): Promise<boolean>;
   /** Core tier only. Open a view registered with `ui.registerView`. */
   openView(type: string, state?: ViewState): Promise<boolean>;
   /** Core tier only. Close the view this plugin has open, if any (e.g. after jumping to a note from it). */

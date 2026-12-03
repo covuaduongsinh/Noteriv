@@ -1,4 +1,5 @@
 import * as FS from '@/lib/file-system';
+import { t } from '@/lib/i18n';
 import {
   contentHash,
   loadSyncBase,
@@ -125,7 +126,7 @@ async function getDefaultBranch(
   token: string
 ): Promise<string> {
   const res = await ghFetch(`/repos/${owner}/${repo}`, token);
-  if (!res.ok) throw new Error(`Failed to get repo info: ${await describeFailure(res)}`);
+  if (!res.ok) throw new Error(t('phone.sync.git.repoInfoFailed', { reason: await describeFailure(res) }));
   const data = await res.json();
   return data.default_branch ?? 'main';
 }
@@ -142,10 +143,10 @@ async function getTree(
   );
   // A repository with no commits yet answers 409 ("Git Repository is empty"): null, nothing to pull.
   if (res.status === 409) return null;
-  if (!res.ok) throw new Error(`Failed to get tree: ${await describeFailure(res)}`);
+  if (!res.ok) throw new Error(t('phone.sync.git.githubTreeFailed', { reason: await describeFailure(res) }));
   const data = await res.json();
   // A cut-off listing would make every note past the cut look deleted on the remote.
-  if (data.truncated) throw new Error('The repository is too large to list in one request; sync stopped so no note is lost');
+  if (data.truncated) throw new Error(t('phone.sync.git.githubTooLarge'));
   return data.tree ?? [];
 }
 
@@ -153,8 +154,9 @@ async function getTree(
 async function describeFailure(res: Response): Promise<string> {
   if ((res.status === 403 || res.status === 429) && res.headers.get('x-ratelimit-remaining') === '0') {
     const reset = Number(res.headers.get('x-ratelimit-reset'));
-    const at = reset ? new Date(reset * 1000).toLocaleTimeString() : 'later';
-    return `${res.status} GitHub API rate limit reached, try again after ${at}`;
+    return reset
+      ? t('phone.sync.git.rateLimit', { status: res.status, at: new Date(reset * 1000).toLocaleTimeString() })
+      : t('phone.sync.git.rateLimitLater', { status: res.status });
   }
   let message = '';
   try {
@@ -168,7 +170,7 @@ async function describeFailure(res: Response): Promise<string> {
 /** A blob's text by sha (works for files the contents API refuses as too large). */
 async function getBlobContent(owner: string, repo: string, sha: string, token: string): Promise<string> {
   const res = await ghFetch(`/repos/${owner}/${repo}/git/blobs/${sha}`, token);
-  if (!res.ok) throw new Error(`Failed to get blob ${sha.slice(0, 7)}: ${await describeFailure(res)}`);
+  if (!res.ok) throw new Error(t('phone.sync.git.blobFailed', { sha: sha.slice(0, 7), reason: await describeFailure(res) }));
   const data = (await res.json()) as { content?: string };
   return base64Decode((data.content ?? '').replace(/\n/g, ''));
 }
@@ -207,7 +209,7 @@ async function putFileContent(
   );
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`Failed to put file ${path}: ${res.status} ${err}`);
+    throw new Error(t('phone.sync.git.putFileFailed', { path, reason: `${res.status} ${err}` }));
   }
   const data = await res.json();
   return { sha: data.content?.sha ?? '' };
@@ -218,7 +220,7 @@ async function deleteFileContent(owner: string, repo: string, path: string, toke
     method: 'DELETE',
     body: JSON.stringify({ message: 'Sync from Noteriv Mobile', sha }),
   });
-  if (!res.ok) throw new Error(`Failed to delete file ${path}: ${await describeFailure(res)}`);
+  if (!res.ok) throw new Error(t('phone.sync.git.deleteFileFailed', { path, reason: await describeFailure(res) }));
 }
 
 // --- Helpers ---
@@ -256,7 +258,7 @@ export async function pull(
   const result: SyncResult = { pulled: 0, pushed: 0, errors: [] };
   const parsed = parseRemote(remote);
   if (!parsed) {
-    result.errors.push('Invalid GitHub remote URL');
+    result.errors.push(t('phone.sync.git.invalidGitHubUrl'));
     return result;
   }
   const { owner, repo } = parsed;
@@ -322,7 +324,7 @@ export async function pull(
             shas[item.path] = item.sha;
             break;
           case 'take-remote':
-            if (!FS.writeFile(localPath, remoteContent)) throw new Error('could not write the note');
+            if (!FS.writeFile(localPath, remoteContent)) throw new Error(t('phone.sync.git.noteNotWritten'));
             base[item.path] = contentHash(remoteContent);
             shas[item.path] = item.sha;
             result.pulled++;
@@ -334,7 +336,7 @@ export async function pull(
           case 'conflict': {
             // Edited on both sides since the last sync: keep this device's version in place and the remote's
             // alongside it. Once that copy exists the remote version is accounted for, so push may upload ours.
-            if (!(await writeConflictCopy(vaultPath, item.path, remoteContent))) throw new Error('could not keep the remote version as a conflict copy');
+            if (!(await writeConflictCopy(vaultPath, item.path, remoteContent))) throw new Error(t('phone.sync.git.conflictCopyFailed'));
             base[item.path] = contentHash(remoteContent);
             shas[item.path] = item.sha;
             result.pulled++;
@@ -343,7 +345,7 @@ export async function pull(
         }
       } catch (err) {
         result.errors.push(
-          `Pull ${item.path}: ${err instanceof Error ? err.message : String(err)}`
+          t('phone.sync.git.pullFile', { path: item.path, reason: err instanceof Error ? err.message : String(err) })
         );
       }
     });
@@ -351,7 +353,7 @@ export async function pull(
     saveSyncBase(vaultPath, remote, branch, base, shas);
   } catch (err) {
     result.errors.push(
-      `Pull failed: ${err instanceof Error ? err.message : String(err)}`
+      t('phone.sync.git.pullFailed', { reason: err instanceof Error ? err.message : String(err) })
     );
   }
 
@@ -369,7 +371,7 @@ export async function push(
   const result: SyncResult = { pulled: 0, pushed: 0, errors: [] };
   const parsed = parseRemote(remote);
   if (!parsed) {
-    result.errors.push('Invalid GitHub remote URL');
+    result.errors.push(t('phone.sync.git.invalidGitHubUrl'));
     return result;
   }
   const { owner, repo } = parsed;
@@ -433,7 +435,7 @@ export async function push(
         }
       } catch (err) {
         result.errors.push(
-          `Push ${relPath}: ${err instanceof Error ? err.message : String(err)}`
+          t('phone.sync.git.pushFile', { path: relPath, reason: err instanceof Error ? err.message : String(err) })
         );
       }
     }
@@ -461,7 +463,7 @@ export async function push(
           delete base[relPath];
           delete shas[relPath];
         } catch (err) {
-          result.errors.push(`Delete ${relPath}: ${err instanceof Error ? err.message : String(err)}`);
+          result.errors.push(t('phone.sync.git.deleteFile', { path: relPath, reason: err instanceof Error ? err.message : String(err) }));
         }
       }
     }
@@ -469,7 +471,7 @@ export async function push(
     saveSyncBase(vaultPath, remote, branch, base, shas);
   } catch (err) {
     result.errors.push(
-      `Push failed: ${err instanceof Error ? err.message : String(err)}`
+      t('phone.sync.git.pushFailed', { reason: err instanceof Error ? err.message : String(err) })
     );
   }
 
@@ -487,7 +489,7 @@ export async function freshClone(
   const result: SyncResult = { pulled: 0, pushed: 0, errors: [] };
   const parsed = parseRemote(remote);
   if (!parsed) {
-    result.errors.push('Invalid GitHub remote URL');
+    result.errors.push(t('phone.sync.git.invalidGitHubUrl'));
     return result;
   }
   const { owner, repo } = parsed;
@@ -514,21 +516,21 @@ export async function freshClone(
     await forEachLimited(remoteFiles, DOWNLOAD_CONCURRENCY, async (item) => {
       try {
         const remoteContent = await getBlobContent(owner, repo, item.sha, token);
-        if (!FS.writeFile(vaultFileUri(vaultPath, item.path), remoteContent)) throw new Error('could not write the note');
+        if (!FS.writeFile(vaultFileUri(vaultPath, item.path), remoteContent)) throw new Error(t('phone.sync.git.noteNotWritten'));
         shaCache.set(shaCacheKey(owner, repo, item.path), item.sha);
         clonedBase[item.path] = contentHash(remoteContent);
         clonedShas[item.path] = item.sha;
         result.pulled++;
       } catch (err) {
         result.errors.push(
-          `Clone ${item.path}: ${err instanceof Error ? err.message : String(err)}`
+          t('phone.sync.git.cloneFile', { path: item.path, reason: err instanceof Error ? err.message : String(err) })
         );
       }
     });
     saveSyncBase(vaultPath, remote, branch, clonedBase, clonedShas);
   } catch (err) {
     result.errors.push(
-      `Fresh clone failed: ${err instanceof Error ? err.message : String(err)}`
+      t('phone.sync.git.cloneFailed', { reason: err instanceof Error ? err.message : String(err) })
     );
   }
 

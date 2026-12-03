@@ -14,6 +14,8 @@ interface PDFViewerProps {
   name: string;
   services: PdfServices;
   labels: PdfLabels;
+  /** The 1-based page to scroll to once the PDF has loaded (the file was opened with `openFile(path, { page })`). */
+  initialPage?: number;
   onClose: () => void;
 }
 
@@ -51,7 +53,7 @@ interface PageRenderState {
   viewport: { width: number; height: number; scale: number };
 }
 
-export function PDFViewer({ target, name, services, labels, onClose }: PDFViewerProps) {
+export function PDFViewer({ target, name, services, labels, onClose, initialPage }: PDFViewerProps) {
   const [C, setC] = useState(DEFAULT_C);
   useEffect(() => {
     const readColors = () => {
@@ -295,6 +297,15 @@ export function PDFViewer({ target, name, services, labels, onClose }: PDFViewer
     const el = container.querySelector(`[data-page-container="${clamped}"]`);
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [numPages]);
+
+  // Once the pages are laid out, show the page the file was opened at (only the first time).
+  const initialPageShown = useRef(false);
+  useEffect(() => {
+    if (!initialPage || loading || numPages < 1 || initialPageShown.current) return;
+    initialPageShown.current = true;
+    const timer = setTimeout(() => goToPage(initialPage), 0);
+    return () => clearTimeout(timer);
+  }, [initialPage, loading, numPages, goToPage]);
 
   const zoomIn = useCallback(() => setZoom((z) => Math.min(z + 0.25, 4)), []);
   const zoomOut = useCallback(() => setZoom((z) => Math.max(z - 0.25, 0.25)), []);

@@ -10,6 +10,7 @@ import {
   buildGraphModel,
   graphNoteFromContent,
   readGraphSettings,
+  withoutExcludedNotes,
   type GraphLook,
   type GraphNodeKind,
   type GraphNote,
@@ -87,14 +88,18 @@ export async function loadLinkGraph(vault: VaultApi) {
   return { notes, ...buildLinkGraph(notes, contents) };
 }
 
-/** Every note of the vault, read into what the graph model needs (creation times when the host knows them). */
-async function loadGraphNotes(vault: VaultApi): Promise<GraphNote[]> {
-  const [scanned, stats] = await Promise.all([
+/**
+ * Every note of the vault, read into what the graph model needs (creation times when the host knows them), less the
+ * notes the vault's "Excluded files" setting leaves out (hosts without that setting: none).
+ */
+export async function loadGraphNotes(vault: VaultApi): Promise<GraphNote[]> {
+  const [scanned, stats, excluded] = await Promise.all([
     scanVault(vault),
     typeof vault.stats === "function" ? vault.stats().catch(() => ({})) : Promise.resolve({}),
+    typeof vault.excludedPatterns === "function" ? vault.excludedPatterns().catch(() => []) : Promise.resolve([]),
   ]);
   const created = stats as Record<string, { createdAt?: number } | undefined>;
-  return scanned.map((n) => graphNoteFromContent(n.path, n.content, created[n.path]?.createdAt ?? 0));
+  return withoutExcludedNotes(scanned, excluded).map((n) => graphNoteFromContent(n.path, n.content, created[n.path]?.createdAt ?? 0));
 }
 
 interface GraphNode {

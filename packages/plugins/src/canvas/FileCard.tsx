@@ -14,17 +14,32 @@ import {
 import { extractEmbedSection } from "@noteriv/core/embed-utils";
 import { extractHeadings } from "@noteriv/core/toc-utils";
 import { CardChrome, cardColor, stopPointer, type CardHandlers } from "./CardChrome";
-import { isVaultImageSrc, noteCardHtml, subpathText } from "./card-logic";
+import { cardFileName, isVaultImageSrc, noteCardHtml, subpathText } from "./card-logic";
 import { useImageUrl, useObjectUrl, useSeen } from "./media";
 import type { CanvasLabels, CanvasPdfJs, CanvasServices } from "./services";
 
 type CardText = CanvasLabels["card"];
 
 /** A note read for a card: undefined while it is being read, null when the card's file is no note of the vault. */
-type LoadedNote = { name: string; content: string } | null | undefined;
+type LoadedNote = { path: string; name: string; content: string } | null | undefined;
 
+/**
+ * The card's note, read once the card is wanted, and read again when the vault says the note changed (edited in
+ * another tab or program, created after the card was made). What was shown stays until the new text is in.
+ */
 function useNote(services: CanvasServices, file: string, wanted: boolean): LoadedNote {
   const [loaded, setLoaded] = useState<{ file: string; note: LoadedNote } | null>(null);
+  const [version, setVersion] = useState(0);
+  const current = loaded && loaded.file === file ? loaded.note : undefined;
+  const notePath = current?.path ?? null;
+
+  useEffect(() => {
+    if (!file || !wanted || !services.onFileChange) return;
+    return services.onFileChange((path) => {
+      if (path === notePath || path === file) setVersion((v) => v + 1);
+    });
+  }, [services, file, notePath, wanted]);
+
   useEffect(() => {
     if (!file || !wanted) return;
     let gone = false;
@@ -32,13 +47,13 @@ function useNote(services: CanvasServices, file: string, wanted: boolean): Loade
       .note(file)
       .catch(() => null)
       .then((note) => {
-        if (!gone) setLoaded({ file, note: note ? { name: note.name, content: note.content } : null });
+        if (!gone) setLoaded({ file, note: note ? { path: note.path, name: note.name, content: note.content } : null });
       });
     return () => {
       gone = true;
     };
-  }, [services, file, wanted]);
-  return loaded && loaded.file === file ? loaded.note : undefined;
+  }, [services, file, wanted, version]);
+  return current;
 }
 
 // ─── A note ───
@@ -286,13 +301,14 @@ export function FileCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const seen = useSeen(cardRef);
   const file = node.file || "";
-  const named = fileCardKind(file);
+  const fileName = cardFileName(file);
+  const named = fileCardKind(fileName);
   // A note by its extension, or a reference without one (an older canvas's note id) that may still be a note.
   const note = useNote(services, file, seen && (named === "note" || named === "other"));
   const kind: FileCardKind = note ? "note" : named;
   const headings = useMemo(() => (note ? extractHeadings(note.content).map((h) => h.text) : []), [note]);
   const color = cardColor(node.color);
-  const title = note?.name || fileCardTitle(file) || labels.card.noFile;
+  const title = note?.name || (file ? fileCardTitle(fileName) : "") || labels.card.noFile;
   const part = subpathText(node.subpath, labels.card.page);
   const text: CardText = labels.card;
 
@@ -314,7 +330,7 @@ export function FileCard({
   } else {
     body = (
       <div className="canvas-card-other">
-        <span className="canvas-card-other-name">{file.split(/[\\/]/).pop()}</span>
+        <span className="canvas-card-other-name">{fileName}</span>
         <button
           type="button"
           className="canvas-card-button"

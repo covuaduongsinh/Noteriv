@@ -5,7 +5,7 @@
  * belongs to.
  *
  * It also reads the older WebDAV form `<name> (conflict YYYY-MM-DD HH-mm-ss[ N]).<ext>` (local time, to the second),
- * which the phone wrote before it took the shared name and the desktop's WebDAV sync still writes.
+ * which the phone and the desktop's WebDAV sync wrote before they took the shared name.
  */
 
 const CONFLICT_RE = /^(.*) \(conflict (\d{4}-\d{2}-\d{2}) (?:(\d{2})(\d{2})|(\d{2})-(\d{2})-\d{2})(?: \d+)?\)(\.[^./]*)?$/;

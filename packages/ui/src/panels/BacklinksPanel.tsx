@@ -12,8 +12,8 @@ interface BacklinksPanelProps {
   adapter: VaultAdapter;
   /** Id (adapter key) of the note being viewed. */
   noteId: string;
-  /** Called when user clicks a backlink to open the linked note. */
-  onNoteOpen: (noteId: string) => void;
+  /** Called when user clicks a backlink to open the linked note: at `line` (1-based) when one of its lines was clicked. */
+  onNoteOpen: (noteId: string, line?: number) => void;
   /** Called when the panel close button is clicked. */
   onClose: () => void;
   /** How "Link" changes another note (through its open tab when it has one). Default: straight through the adapter. */
@@ -157,7 +157,11 @@ export default function BacklinksPanel({ adapter, noteId, onNoteOpen, onClose, e
     return list.sort((a, b) => a.ref.name.localeCompare(b.ref.name) || a.ref.path.localeCompare(b.ref.path));
   }, [backlinks]);
 
-  const handleBacklinkClick = useCallback((id: string) => onNoteOpen(id), [onNoteOpen]);
+  // A host that takes only the note id (older signature) is called with just that.
+  const handleBacklinkClick = useCallback(
+    (id: string, line?: number) => (line === undefined ? onNoteOpen(id) : onNoteOpen(id, line)),
+    [onNoteOpen]
+  );
 
   /** Turns one mention in another note into a link to this note, found again in that note's current text. */
   const linkOne = useCallback(
@@ -233,7 +237,7 @@ export default function BacklinksPanel({ adapter, noteId, onNoteOpen, onClose, e
                     <button
                       key={`${ref.id}:${bl.line}:${idx}`}
                       className="bl-snippet"
-                      onClick={() => handleBacklinkClick(ref.id)}
+                      onClick={() => handleBacklinkClick(ref.id, bl.line)}
                       title={t("panels.backlinks.line", { line: bl.line })}
                     >
                       <span className="bl-line-num">L{bl.line}</span>

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
+import { applyLanguage } from '@/lib/i18n';
 import * as GitSync from '@/lib/provider-sync';
 import { vaultFileUri } from '@/lib/sync-state';
 
@@ -10,6 +11,9 @@ import * as FS from './fakes/file-system.mjs';
 
 const VAULT = 'file:///data/vaults/Notes/';
 const PROJECT = 'me/notes';
+
+// The messages are checked in English, whatever language this computer uses.
+applyLanguage('en');
 
 let gitlab;
 let api;
@@ -128,6 +132,21 @@ test('the status line leads with the first error in full', () => {
     GitSync.describeResult({ pulled: 3, pushed: 0, errors: ['Push a.md: Failed to write file a.md: no'] }),
     'Sync failed: Push a.md: Failed to write file a.md: no. Pulled: 3, Pushed: 0',
   );
+});
+
+test('the errors and the status line follow the app language', async () => {
+  applyLanguage('vi');
+  try {
+    const result = await GitSync.pull(VAULT, api, 'https://example.com/me/notes.git');
+    assert.deepEqual(result.errors, ['Không nhận ra nhà cung cấp Git. Hãy chọn GitLab hoặc Gitea/Forgejo cho remote tự host.']);
+    assert.equal(
+      GitSync.describeResult({ pulled: 0, pushed: 1, errors: ['Tải về thất bại: Không đọc được repository: nope.', 'x'] }),
+      'Đồng bộ thất bại: Không đọc được repository: nope (và 1 lỗi khác). Đã tải về: 0, Đã đẩy lên: 1',
+    );
+    assert.match(await problem('https://github.com/me/notes.git'), /^Đây là địa chỉ GitHub/);
+  } finally {
+    applyLanguage('en');
+  }
 });
 
 test('a refused token is explained with the scope GitLab wants', async () => {

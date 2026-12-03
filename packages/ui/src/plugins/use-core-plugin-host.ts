@@ -1,10 +1,9 @@
 "use client";
 
 import { createElement, useCallback, useEffect, useRef, useState } from "react";
-import type { EditorApi, PluginApi, PluginPlatform, ViewState } from "@noteriv/plugin-api";
+import type { EditorApi, OpenFileOptions, PluginApi, PluginPlatform, ViewState } from "@noteriv/plugin-api";
 import type { CorePluginDef, PluginStateStore } from "@noteriv/core/plugin-registry";
-import type { VaultAdapter } from "@noteriv/core/vault-adapter";
-import { createCorePluginHost, type CorePluginHost } from "./core-plugin-host";
+import { createCorePluginHost, type CorePluginHost, type PluginHostVaultAdapter } from "./core-plugin-host";
 import { adapterNoteEditor, type NoteEditor } from "../panels/note-edit";
 
 /** Where a vault keeps core-plugin state. Built by the app per vault (web: vault settings in the DB; desktop: a file). */
@@ -16,7 +15,8 @@ export interface CorePluginStorage {
 
 /** Everything that identifies one host. Memoise it per vault: a new object restarts every plugin. */
 export interface CorePluginHostConfig {
-  adapter: VaultAdapter;
+  /** The vault's adapter, with the optional extras it offers plugins (`VaultAdapterPluginExtras`). */
+  adapter: PluginHostVaultAdapter;
   platform: PluginPlatform;
   vaultPath: string | null;
   plugins: CorePluginDef<PluginApi>[];
@@ -27,7 +27,8 @@ export interface CorePluginHostConfig {
 export interface CorePluginPorts {
   editor: EditorApi;
   getCurrentFile: () => string | null;
-  openFile: (path: string) => boolean | Promise<boolean>;
+  /** `options.page`: a PDF page, already handed to the attachment viewer by the host; the app may ignore it. */
+  openFile: (path: string, options?: OpenFileOptions) => boolean | Promise<boolean>;
   /** A plugin created, changed or deleted notes: refresh the file tree / index. */
   onVaultChanged?: () => void;
   /** How `vault.edit` changes a note: through its open tab when it has one (the app's editNoteInTabs). */
@@ -105,7 +106,7 @@ export function useCorePluginHost(config: CorePluginHostConfig | null, ports: Co
       vaultPath: config.vaultPath,
       editor,
       getCurrentFile: () => portsRef.current.getCurrentFile(),
-      openFile: async (path) => portsRef.current.openFile(path),
+      openFile: async (path, options) => portsRef.current.openFile(path, options),
       openView: async (type, state) => {
         setActiveView({ type, state });
         return true;

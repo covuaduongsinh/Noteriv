@@ -21,7 +21,7 @@
 //!   Without that rule two folders copy the same file back and forth.
 
 use crate::sync_webdav::{
-    action_rel, conflict_rel, content_hash, is_settings_file, list_local_with, load_record,
+    action_rel, conflict_rel, conflict_stamp, content_hash, is_settings_file, list_local_with, load_record,
     local_path, move_to_trash_if_unchanged, plan, safe_rel, save_record, settle_touched_files,
     stat_local, write_local_if_unchanged, Action, ConflictCopy, FileRecord, LocalFile, Outcome,
     RemoteFile, SyncFilter, SyncRecord, RECORD_VERSION, SAVE_EVERY,
@@ -339,7 +339,7 @@ impl Run<'_> {
         } else {
             &local_bytes
         };
-        let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string();
+        let stamp = conflict_stamp(chrono::Utc::now());
         let copy_rel = {
             let (vault, target) = (self.vault, self.target);
             conflict_rel(rel, &stamp, &|candidate: &str| {
